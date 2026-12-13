@@ -264,12 +264,13 @@ fn barriers_hold_a_car_that_hits_them_at_speed() {
         laps: 1,
     });
     run(&mut game, 4.2, |_| Controls::default());
-    let barrier = boost_sim::track::BARRIER_OFFSET;
     for (distance, angle, speed) in [
         (150.0, 25.0, 60.0),
         (700.0, -40.0, 75.0),
         (2050.0, 60.0, 50.0),
         (3300.0, -25.0, 85.0),
+        // The widened right side at the hairpin exit.
+        (2800.0, 50.0, 45.0),
     ] {
         let start = pose_on_track(game.track(), distance, 0.0, 0.03);
         let pose = boost_sim::Pose::new(
@@ -279,6 +280,7 @@ fn barriers_hold_a_car_that_hits_them_at_speed() {
         game.place_car(0, pose);
         game.set_car_velocity(0, pose.rotation.rotate(Vec3::FORWARD) * speed);
         let mut widest = 0.0f32;
+        let mut barrier = f32::MAX;
         for _ in 0..200 {
             game.update(
                 FRAME,
@@ -287,10 +289,17 @@ fn barriers_hold_a_car_that_hits_them_at_speed() {
                     ..Default::default()
                 },
             );
-            widest = widest.max(game.location(0).lateral.abs());
+            let l = game.location(0);
+            let side = if l.lateral < 0.0 { 0 } else { 1 };
+            let face = game.track().barrier[l.index][side].unwrap_or(f32::MAX);
+            // Track the deepest the car got relative to the barrier face where it was.
+            if l.lateral.abs() - face > widest - barrier || barrier == f32::MAX {
+                widest = l.lateral.abs();
+                barrier = face;
+            }
             assert!(game.body_pose(0).position.y.is_finite());
         }
-        println!("hit at {distance} m, {angle}°, {speed} m/s: widest {widest:.2} m (barrier face at {barrier} m)");
+        println!("hit at {distance} m, {angle}°, {speed} m/s: widest {widest:.2} m (barrier face there at {barrier:.2} m)");
         assert!(widest < barrier, "went through the barrier: {widest} m");
     }
 }
