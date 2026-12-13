@@ -3,7 +3,15 @@
 //! Frame: left-handed, x right, y up, z forward (the car controller's frame).
 //! Metres, seconds. Steer +1 = right.
 
+pub mod ai;
+pub mod car;
+pub mod game;
+pub mod physics;
+pub mod track;
+
+pub use game::Game;
 pub use pe_car_controller::prelude::{vec3, Pose, Quat, Vec3};
+pub use track::{Location, Track, TrackPoint};
 
 /// Triangle mesh with a colour per vertex. Colours are sRGB-encoded 0..1.
 /// The renderer draws scenery without back-face culling. Normals are right (up for ground).
@@ -85,63 +93,6 @@ pub struct GameConfig {
 impl Default for GameConfig {
     fn default() -> Self {
         GameConfig { opponents: 5, laps: 3 }
-    }
-}
-
-pub struct Game {
-    cars: Vec<CarView>,
-    scenery: Vec<MeshData>,
-    outline: Vec<[f32; 2]>,
-    laps: u32,
-}
-
-impl Game {
-    pub fn new(config: GameConfig) -> Game {
-        Game { cars: Vec::new(), scenery: Vec::new(), outline: Vec::new(), laps: config.laps }
-    }
-    pub fn update(&mut self, _frame_time: f32, _controls: Controls) {}
-    pub fn restart(&mut self) {}
-    pub fn recover(&mut self) {}
-    pub fn cars(&self) -> &[CarView] {
-        &self.cars
-    }
-    pub fn hud(&self) -> Hud {
-        Hud {
-            phase: Phase::Countdown,
-            countdown: 4.0,
-            speed_kmh: 0.0,
-            rpm: 0.0,
-            max_rpm: 7750.0,
-            gear: 0,
-            throttle: 0.0,
-            brake: 0.0,
-            steer: 0.0,
-            lap: 1,
-            total_laps: self.laps,
-            lap_time: 0.0,
-            last_lap: None,
-            best_lap: None,
-            race_time: 0.0,
-            position: 1,
-            car_count: 1,
-            progress: 0.0,
-            off_track: false,
-            wrong_way: false,
-            wheel_slip: [0.0; 4],
-            finished_position: None,
-        }
-    }
-    pub fn scenery(&self) -> &[MeshData] {
-        &self.scenery
-    }
-    pub fn track_outline(&self) -> &[[f32; 2]] {
-        &self.outline
-    }
-    pub fn track_bounds(&self) -> ([f32; 3], [f32; 3]) {
-        ([-1000.0, -10.0, -1000.0], [1000.0, 20.0, 1000.0])
-    }
-    pub fn start_pose(&self) -> Pose {
-        Pose::default()
     }
 }
 

@@ -86,7 +86,6 @@ dependencies = [
  "console_error_panic_hook",
  "glam 0.30.10",
  "js-sys",
- "log",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

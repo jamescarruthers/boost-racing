@@ -10,12 +10,15 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 boost-sim = { path = "../sim" }
-wgpu = { version = "31", features = ["webgpu", "webgl"] }
 glam = "0.30"
 bytemuck = { version = "1", features = ["derive"] }
+
+# The renderer and page bindings exist only in the WebAssembly build; natively
+# the crate is just the model loader, so `cargo test` stays light.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "31", features = ["webgpu", "webgl"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "console"] }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
 console_error_panic_hook = "0.1"
-log = "0.4"
