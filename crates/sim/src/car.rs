@@ -4,7 +4,7 @@
 //! the ground under the middle of the car, front is +z. Everything marked
 //! "estimate" is a guess, not a published figure.
 
-use crate::physics::{from_rp, handle_of, to_rp, RapierWorld, GRAVITY};
+use crate::physics::{handle_of, to_rp, RapierWorld, GRAVITY};
 use pe_car_controller::curve::{key, key_slope, Curve};
 use pe_car_controller::prelude::*;
 use rapier3d::prelude as rp;
@@ -150,44 +150,4 @@ pub fn spawn(world: &mut RapierWorld, pose: Pose) -> (rp::RigidBodyHandle, Vehic
     let mut car = Vehicle::new(handle_of(body), settings, Some(new_drive()));
     car.assists = AssistSettings::FULL;
     (body, car)
-}
-
-/// Fastest roll and pitch rate (rad/s) a car body may have. Ordinary driving stays
-/// well under 1 rad/s; a hard hit on a wall or another car can give much more.
-pub const MAX_TIP_RATE: f32 = 1.5;
-/// Tilt from upright (rad) beyond which the car is eased back upright.
-pub const MAX_TILT: f32 = 0.3;
-/// Fastest upward speed (m/s) a car body may have. No bump on this flat track
-/// needs more; it stops a hit from launching a car into the air.
-pub const MAX_RISE_SPEED: f32 = 3.0;
-
-/// The arcade stabiliser, applied after each physics step: limits the roll and
-/// pitch rate and the upward speed of a car body, and eases it back upright
-/// past [`MAX_TILT`], so that no collision can flip a car or throw it over a
-/// barrier. Yaw (spins) is left alone. Ordinary driving never reaches the limits.
-pub fn stabilise(world: &mut RapierWorld, body: rp::RigidBodyHandle) {
-    let b = &mut world.bodies[body];
-    let up = crate::physics::quat_from_rp(b.rotation()).rotate(Vec3::UP);
-    let w = from_rp(b.angvel());
-    let yaw = up * w.dot(up);
-    let mut tip = w - yaw;
-    let tilt = up.y.clamp(-1.0, 1.0).acos();
-    if tilt > MAX_TILT {
-        // Turning about this axis brings the car's up towards the world's up.
-        let axis = up.cross(Vec3::UP);
-        if axis.length() > 1e-4 {
-            let axis = axis.normalize();
-            let along = tip.dot(axis);
-            let righting = ((tilt - MAX_TILT) * 4.0).min(MAX_TIP_RATE);
-            tip += axis * (righting - along).max(0.0);
-        }
-    }
-    let rate = tip.length();
-    if rate > MAX_TIP_RATE {
-        tip = tip * (MAX_TIP_RATE / rate);
-    }
-    let mut v = from_rp(b.linvel());
-    v.y = v.y.min(MAX_RISE_SPEED);
-    b.set_angvel(to_rp(yaw + tip), true);
-    b.set_linvel(to_rp(v), true);
 }

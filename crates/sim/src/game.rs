@@ -550,9 +550,6 @@ impl Game {
             r.car.simulate(&mut self.world, dt);
         }
         self.world.step();
-        for r in &self.racers {
-            car::stabilise(&mut self.world, r.body);
-        }
 
         if !held {
             self.race_time += dt;
