@@ -24,8 +24,8 @@ pub const TRAVEL: f32 = 0.22;
 
 /// Half extents and centre of the chassis collider: roughly the body, raised
 /// off the ground so that only the wheels' rays carry the car.
-pub const BODY_HALF: Vec3 = vec3(0.98, 0.42, 2.12);
-pub const BODY_CENTER: Vec3 = vec3(0.0, 0.68, 0.0);
+pub const BODY_HALF: Vec3 = vec3(0.98, 0.22, 2.12);
+pub const BODY_CENTER: Vec3 = vec3(0.0, 0.45, 0.0);
 
 /// The F40's engine: 2.9 l twin-turbo V8, 352 kW at 7000 rpm, 577 N·m at 4000 rpm.
 /// Curve shape and the rev range are estimates fitted to those two figures.
@@ -123,7 +123,7 @@ pub fn new_drive() -> Box<dyn VehicleDrive> {
 /// Adds a car body to the world at a pose and returns it with its controller.
 pub fn spawn(world: &mut RapierWorld, pose: Pose) -> (rp::RigidBodyHandle, Vehicle) {
     let settings = settings();
-    let h = BODY_HALF;
+    let h = vec3(0.98, 0.42, 2.12); // inertia of the whole body
     let k = settings.mass / 3.0;
     let inertia = rp::Vector::new(
         k * (h.y * h.y + h.z * h.z),
@@ -141,7 +141,7 @@ pub fn spawn(world: &mut RapierWorld, pose: Pose) -> (rp::RigidBodyHandle, Vehic
             ))
             .can_sleep(false)
             .ccd_enabled(true),
-        rp::ColliderBuilder::cuboid(h.x, h.y, h.z)
+        rp::ColliderBuilder::cuboid(BODY_HALF.x, BODY_HALF.y, BODY_HALF.z)
             .translation(to_rp(BODY_CENTER))
             .density(0.0)
             .friction(0.2)
