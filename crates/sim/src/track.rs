@@ -4,6 +4,11 @@
 //! The centreline comes from `assets/track/silverstone.csv` (1037 points, raw
 //! game units). Horizontal scale: 128 raw units = 16 ft = 4.8768 m, so 26.2467
 //! raw units per metre. Raw y is in finer units: metres = y / 16 / 26.2467.
+//!
+//! Road width comes from the CSV's `base_half_width` (left side) and
+//! `current_half_width` (right side: at Silverstone the game's width commands
+//! widen only the right, at the hairpin exit). The centreline stays where it
+//! is; only the right edge moves out.
 
 // Per-point and per-side data live in parallel arrays; indexing reads clearer than zips here.
 #![allow(clippy::needless_range_loop)]
@@ -11,16 +16,18 @@
 use crate::MeshData;
 use pe_car_controller::prelude::{vec3, Vec3};
 
-/// m, half the road width (14 m road).
-pub const HALF_WIDTH: f32 = 7.0;
+/// Raw half-width units per raw position unit. ESTIMATE: the CSV's half-widths
+/// are read as tenths of a position unit, so metres = raw / 10 / 26.2467
+/// (base 1728 → 6.58 m). Change this one number if that reading proves wrong.
+pub const WIDTH_UNITS_PER_POSITION_UNIT: f64 = 10.0;
 /// m, width of a kerb strip beyond the road edge.
 pub const KERB_WIDTH: f32 = 1.2;
 /// m between centreline samples.
 pub const SPACING: f32 = 2.0;
-/// m from the centreline to the inner face of a barrier, where there is room.
-pub const BARRIER_OFFSET: f32 = 18.0;
-/// m, the farthest a grass verge reaches from the centreline.
-pub const VERGE_MAX: f32 = 32.0;
+/// m from the road edge to the inner face of a barrier, where there is room.
+pub const BARRIER_SETBACK: f32 = 11.0;
+/// m, the farthest a grass verge reaches beyond the road edge.
+pub const VERGE_WIDTH_MAX: f32 = 25.0;
 /// m, height of a barrier above the road.
 pub const BARRIER_HEIGHT: f32 = 1.0;
 /// m, thickness of a barrier as drawn.
@@ -61,6 +68,8 @@ pub struct Location {
     pub height: f32,
     /// Horizontal distance to the centreline, m.
     pub off_centre: f32,
+    /// Road half-width there, [left, right], m.
+    pub half_width: [f32; 2],
 }
 
 /// One side of the road: 0 = left, 1 = right.
@@ -73,6 +82,8 @@ pub struct Track {
     pub length: f32,
     /// m between points (length / count).
     pub spacing: f32,
+    /// Road half-width at each point, [left, right], m from the centreline to the edge.
+    pub half_width: Vec<[f32; 2]>,
     /// Kerb width at each point and side (0 = no kerb), m.
     pub kerb: Vec<[f32; 2]>,
     /// Offset of the verge's outer edge at each point and side, m from the centreline.
@@ -143,22 +154,38 @@ impl FarGround {
 
 type P3 = [f64; 3];
 
-fn parse_csv() -> Vec<P3> {
+/// Raw rows: position in metres, and the two half-widths in metres.
+struct RawPoint {
+    position: P3,
+    base_half_width: f64,
+    current_half_width: f64,
+}
+
+fn parse_csv() -> Vec<RawPoint> {
+    let mut lines = CSV.lines();
+    let header: Vec<&str> = lines.next().unwrap_or("").split(',').map(|h| h.trim()).collect();
+    let column = |name: &str| header.iter().position(|h| *h == name);
+    let (cx, cy, cz) = (column("x").unwrap_or(1), column("y").unwrap_or(2), column("z").unwrap_or(3));
+    let (cb, cc) = (column("base_half_width"), column("current_half_width"));
+    let width = |raw: f64| raw / WIDTH_UNITS_PER_POSITION_UNIT / UNITS_PER_METRE;
     let mut out = Vec::new();
-    for line in CSV.lines().skip(1) {
-        let mut f = line.split(',');
-        let _index = f.next();
-        let x: f64 = f.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
-        let y: f64 = f.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
-        let z: f64 = f.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
+    for line in lines {
         if line.trim().is_empty() {
             continue;
         }
-        out.push([
-            x / UNITS_PER_METRE,
-            y / 16.0 / UNITS_PER_METRE,
-            z / UNITS_PER_METRE,
-        ]);
+        let f: Vec<&str> = line.split(',').collect();
+        let num = |c: Option<usize>| -> Option<f64> { c.and_then(|c| f.get(c)).and_then(|v| v.trim().parse().ok()) };
+        let base = num(cb).unwrap_or(1728.0);
+        let current = num(cc).unwrap_or(base);
+        out.push(RawPoint {
+            position: [
+                num(Some(cx)).unwrap_or(0.0) / UNITS_PER_METRE,
+                num(Some(cy)).unwrap_or(0.0) / 16.0 / UNITS_PER_METRE,
+                num(Some(cz)).unwrap_or(0.0) / UNITS_PER_METRE,
+            ],
+            base_half_width: width(base),
+            current_half_width: width(current),
+        });
     }
     out
 }
@@ -274,7 +301,8 @@ impl Grid {
 impl Track {
     /// Builds the circuit from the embedded CSV.
     pub fn silverstone() -> Track {
-        let mut raw = parse_csv();
+        let rows = parse_csv();
+        let mut raw: Vec<P3> = rows.iter().map(|r| r.position).collect();
         // Clockwise seen from above in the game's frame (x right, z forward).
         let xz: Vec<[f64; 2]> = raw.iter().map(|p| [p[0], p[2]]).collect();
         if signed_area_xz(&xz) > 0.0 {
@@ -346,6 +374,25 @@ impl Track {
             ]);
         }
 
+        // Half-widths: each raw row sits at the start of its spline segment;
+        // interpolate along the resampled line, then smooth a little.
+        let raw_distance: Vec<f64> = (0..=n).map(|i| cumulative[(i * SUB).min(n * SUB)]).collect();
+        let mut widths = [vec![0.0f64; count], vec![0.0f64; count]];
+        let mut j = 0;
+        for i in 0..count {
+            let d = i as f64 * ds;
+            while j + 1 < n && raw_distance[j + 1] <= d {
+                j += 1;
+            }
+            let w = ((d - raw_distance[j]) / (raw_distance[j + 1] - raw_distance[j]).max(1e-9)).clamp(0.0, 1.0);
+            let (a, b) = (&rows[j], &rows[(j + 1) % n]);
+            widths[0][i] = a.base_half_width + (b.base_half_width - a.base_half_width) * w;
+            widths[1][i] = a.current_half_width + (b.current_half_width - a.current_half_width) * w;
+        }
+        smooth_closed(&mut widths[0], 2);
+        smooth_closed(&mut widths[1], 2);
+        let half_width: Vec<[f32; 2]> = (0..count).map(|i| [widths[0][i] as f32, widths[1][i] as f32]).collect();
+
         // Frames and curvature.
         let ds32 = ds as f32;
         let at = |i: usize| -> Vec3 {
@@ -389,8 +436,9 @@ impl Track {
             points,
             length: length as f32,
             spacing: ds32,
+            half_width,
             kerb: vec![[0.0; 2]; count],
-            verge: vec![[VERGE_MAX; 2]; count],
+            verge: vec![[0.0; 2]; count],
             barrier: vec![[None; 2]; count],
             far: FarGround {
                 origin: [0.0; 2],
@@ -437,13 +485,15 @@ impl Track {
     fn build_verges(&mut self) {
         let n = self.count();
         let grid = Grid::new(&self.points, 16.0);
-        let mut allowed = vec![[VERGE_MAX; 2]; n];
+        let mut allowed = vec![[0.0f32; 2]; n];
         for i in 0..n {
             let p = self.points[i];
             for (s, side) in SIDES.iter().enumerate() {
-                let mut o = HALF_WIDTH;
-                let mut good = HALF_WIDTH;
-                while o <= VERGE_MAX {
+                let edge = self.half_width[i][s];
+                let most = edge + VERGE_WIDTH_MAX;
+                let mut o = edge;
+                let mut good = edge;
+                while o <= most {
                     let q = p.position + p.right * (side * o);
                     let d = grid.nearest(&self.points, q.x, q.z, o + 2.0);
                     if d < o - 0.75 {
@@ -452,11 +502,7 @@ impl Track {
                     good = o;
                     o += 0.5;
                 }
-                allowed[i][s] = if o > VERGE_MAX {
-                    VERGE_MAX
-                } else {
-                    (good - 0.5).max(HALF_WIDTH)
-                };
+                allowed[i][s] = if o > most { most } else { (good - 0.5).max(edge) };
             }
         }
         // Smooth without ever exceeding the allowed offset: a running minimum, then a mean.
@@ -475,9 +521,10 @@ impl Track {
                     .map(|o| mins[(i as isize + o).rem_euclid(n as isize) as usize])
                     .sum();
                 let verge = sum / (2 * window_mean + 1) as f32;
-                self.verge[i][s] = verge.max(HALF_WIDTH + self.kerb[i][s] + 0.5);
-                let barrier = BARRIER_OFFSET.min(verge - 1.5);
-                self.barrier[i][s] = if barrier >= HALF_WIDTH + 3.0 {
+                let edge = self.half_width[i][s];
+                self.verge[i][s] = verge.max(edge + self.kerb[i][s] + 0.5);
+                let barrier = (edge + BARRIER_SETBACK).min(verge - 1.5);
+                self.barrier[i][s] = if barrier >= edge + 3.0 {
                     Some(barrier)
                 } else {
                     None
@@ -565,6 +612,15 @@ impl Track {
         }
     }
 
+    /// Road half-width at a distance (wrapped), [left, right], interpolated.
+    pub fn half_width_at(&self, distance: f32) -> [f32; 2] {
+        let f = self.wrap(distance) / self.spacing;
+        let i = (f.floor() as usize).min(self.count() - 1);
+        let t = f - i as f32;
+        let (a, b) = (self.half_width[i], self.half_width[(i + 1) % self.count()]);
+        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    }
+
     fn project(&self, j: usize, x: f32, z: f32) -> (f32, f32) {
         let a = self.points[j].position;
         let b = self.points[(j + 1) % self.count()].position;
@@ -605,12 +661,14 @@ impl Track {
         let centre = a.position.lerp(b.position, t);
         let right = a.right.lerp(b.right, t).normalize();
         let offset = vec3(x - centre.x, 0.0, z - centre.z);
+        let (wa, wb) = (self.half_width[j], self.half_width[(j + 1) % n]);
         Location {
             index: j,
             distance: self.wrap(a.distance + t * self.spacing),
             lateral: offset.dot(right),
             height: centre.y,
             off_centre: offset.length(),
+            half_width: [wa[0] + (wb[0] - wa[0]) * t, wa[1] + (wb[1] - wa[1]) * t],
         }
     }
 
@@ -628,17 +686,39 @@ impl Track {
             .sqrt()
     }
 
+    /// How far a point lies outside the road (negative: on it), measured
+    /// against every stretch of the circuit with that stretch's own width on
+    /// that side (brute force).
+    pub fn distance_outside_road(&self, position: Vec3) -> f32 {
+        let n = self.count();
+        let mut best = f32::MAX;
+        for j in 0..n {
+            let (d2, t) = self.project(j, position.x, position.z);
+            let a = self.points[j];
+            let b = self.points[(j + 1) % n];
+            let centre = a.position.lerp(b.position, t);
+            let right = a.right.lerp(b.right, t);
+            let lateral = (position - centre).dot(right);
+            let (wa, wb) = (self.half_width[j], self.half_width[(j + 1) % n]);
+            let s = if lateral < 0.0 { 0 } else { 1 };
+            let width = wa[s] + (wb[s] - wa[s]) * t;
+            best = best.min(d2.sqrt() - width);
+        }
+        best
+    }
+
     /// Cross-section offsets at a point for one side: road edge, kerb edge,
     /// end of the flat verge, outer edge of the verge.
     fn section(&self, i: usize, s: usize) -> [f32; 4] {
-        let kerb_edge = HALF_WIDTH + self.kerb[i][s];
+        let edge = self.half_width[i][s];
+        let kerb_edge = edge + self.kerb[i][s];
         let verge = self.verge[i][s];
         let flat = match self.barrier[i][s] {
             Some(b) => (b + BARRIER_THICKNESS + 1.0).min(verge - 0.5),
             None => (verge - 3.0).max(kerb_edge),
         }
         .max(kerb_edge);
-        [HALF_WIDTH, kerb_edge, flat, verge.max(flat)]
+        [edge, kerb_edge, flat, verge.max(flat)]
     }
 
     fn surface_point(&self, i: usize, lateral: f32, lift: f32) -> Vec3 {
@@ -746,7 +826,7 @@ impl Track {
         let mut road = MeshData::default();
         for i in 0..=n {
             let k = i % n;
-            for lateral in [-HALF_WIDTH, HALF_WIDTH] {
+            for lateral in [-self.half_width[k][0], self.half_width[k][1]] {
                 let p = self.surface_point(k, lateral, 0.0);
                 road.positions.push([p.x, p.y, p.z]);
                 road.normals.push(self.up_normal(k));
@@ -788,11 +868,12 @@ impl Track {
                 } else {
                     WHITE
                 };
+                let (ei, ej) = (self.half_width[i][s], self.half_width[j][s]);
                 let quad = [
-                    self.surface_point(i, side * HALF_WIDTH, 0.0),
-                    self.surface_point(i, side * (HALF_WIDTH + self.kerb[i][s]), 0.0),
-                    self.surface_point(j, side * (HALF_WIDTH + self.kerb[j][s]), 0.0),
-                    self.surface_point(j, side * HALF_WIDTH, 0.0),
+                    self.surface_point(i, side * ei, 0.0),
+                    self.surface_point(i, side * (ei + self.kerb[i][s]), 0.0),
+                    self.surface_point(j, side * (ej + self.kerb[j][s]), 0.0),
+                    self.surface_point(j, side * ej, 0.0),
                 ];
                 push_quad(&mut kerbs, quad, self.up_normal(i), color);
             }
@@ -805,25 +886,27 @@ impl Track {
             let side = SIDES[s];
             for i in 0..n {
                 let j = (i + 1) % n;
+                let (ei, ej) = (self.half_width[i][s], self.half_width[j][s]);
                 let quad = [
-                    self.surface_point(i, side * (HALF_WIDTH - 0.45), lift),
-                    self.surface_point(i, side * (HALF_WIDTH - 0.2), lift),
-                    self.surface_point(j, side * (HALF_WIDTH - 0.2), lift),
-                    self.surface_point(j, side * (HALF_WIDTH - 0.45), lift),
+                    self.surface_point(i, side * (ei - 0.45), lift),
+                    self.surface_point(i, side * (ei - 0.2), lift),
+                    self.surface_point(j, side * (ej - 0.2), lift),
+                    self.surface_point(j, side * (ej - 0.45), lift),
                 ];
                 push_quad(&mut lines, quad, self.up_normal(i), WHITE);
             }
         }
         // Chequered start line: two rows of 0.5 m squares across the road.
-        let square = 0.5;
-        let columns = (2.0 * HALF_WIDTH / square).round() as i32;
+        let [left, right] = self.half_width_at(0.0);
+        let columns = ((left + right) / 0.5).round() as i32;
+        let square = (left + right) / columns as f32;
         for row in 0..2 {
             for col in 0..columns {
                 let color = if (row + col) % 2 == 0 { WHITE } else { BLACK };
                 let (d0, d1) = (-square + row as f32 * square, row as f32 * square);
                 let (l0, l1) = (
-                    -HALF_WIDTH + col as f32 * square,
-                    -HALF_WIDTH + (col + 1) as f32 * square,
+                    -left + col as f32 * square,
+                    -left + (col + 1) as f32 * square,
                 );
                 push_quad(
                     &mut lines,
