@@ -1,0 +1,10 @@
+[package]
+name = "boost-sim"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Boost Racing: track, cars, physics and race rules, with no rendering"
+
+[dependencies]
+pe-car-controller = { git = "https://github.com/jamescarruthers/pe-car-controller", rev = "a0589fcfb099f20cdcb27be096148d489a4ca5fe" }
+rapier3d = "0.36"

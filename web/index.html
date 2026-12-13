@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d1117">
+<title>Boost Racing</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" hidden>
+  <div id="race" class="panel">
+    <div class="big"><small>POS</small><b id="pos">1</b><i>/<span id="cars">1</span></i></div>
+    <div class="big"><small>LAP</small><b id="lap">1</b><i>/<span id="laps">3</span></i></div>
+    <table class="times">
+      <tr><th>Time</th><td id="t-lap">0:00.000</td></tr>
+      <tr><th>Last</th><td id="t-last">–</td></tr>
+      <tr><th>Best</th><td id="t-best">–</td></tr>
+    </table>
+  </div>
+  <canvas id="map" class="panel" width="200" height="200"></canvas>
+  <div id="dash" class="panel">
+    <div class="speedo"><b id="speed">0</b><small>km/h</small></div>
+    <div class="gearbox"><small>GEAR</small><b id="gear">N</b></div>
+    <div class="revs"><i id="rpm"></i><span class="red"></span></div>
+  </div>
+  <div id="hint"></div>
+  <div id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
+</div>
+
+<div id="touch" hidden>
+  <div class="pad left"><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button></div>
+  <div class="pad right"><button data-k="brake" class="brake" aria-label="Brake">BRAKE</button><button data-k="gas" class="gas" aria-label="Accelerate">GAS</button></div>
+</div>
+
+<section id="overlay" class="card">
+  <h1>BOOST <span>RACING</span></h1>
+  <p class="sub" id="ov-sub">Silverstone · F40 · 3 laps against the field</p>
+  <dl class="keys">
+    <dt>↑ / W</dt><dd>accelerate</dd>
+    <dt>↓ / S</dt><dd>brake, reverse when stopped</dd>
+    <dt>← → / A D</dt><dd>steer</dd>
+    <dt>Space</dt><dd>handbrake</dd>
+    <dt>R</dt><dd>back onto the track</dd>
+    <dt>C</dt><dd>camera: chase, bonnet, TV</dd>
+    <dt>Enter / ⌫</dt><dd>restart the race</dd>
+    <dt>P / Esc</dt><dd>pause</dd>
+    <dt>M</dt><dd>sound on / off</dd>
+  </dl>
+  <p class="note" id="touch-note" hidden>Touch: ◀ ▶ steer, GAS and BRAKE on the right.</p>
+  <p class="note">Gamepad: left stick steers, RT accelerates, LT brakes, A handbrake, Y recover, RB camera, Start pause.</p>
+  <button id="go" disabled>Loading…</button>
+  <p class="note" id="backend"></p>
+</section>
+
+<section id="finish" class="card" hidden>
+  <h2>Finished <b id="f-pos">1st</b></h2>
+  <table class="times">
+    <tr><th>Race time</th><td id="f-time">–</td></tr>
+    <tr><th>Best lap</th><td id="f-best">–</td></tr>
+  </table>
+  <button id="again">Race again</button>
+</section>
+
+<div id="error" hidden></div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
