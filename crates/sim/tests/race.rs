@@ -9,8 +9,22 @@ fn mmss(t: f32) -> String {
     format!("{}:{:06.3}", (t / 60.0) as u32, t % 60.0)
 }
 
-#[test]
-fn full_race_with_the_player_on_autopilot() {
+/// What a headless race left behind.
+struct Race {
+    game: Game,
+    player_done_at: f32,
+    positions_seen: Vec<u32>,
+    /// Times the player's "recover" was pressed because the car was stuck.
+    presses: u32,
+}
+
+/// A whole race, the player on autopilot, rendered at `frame` s per frame.
+fn race(frame: f32) -> Race {
+    race_with(|_| frame)
+}
+
+/// A whole race, the player on autopilot; `frame_time(n)` is the length of frame n.
+fn race_with(mut frame_time: impl FnMut(u32) -> f32) -> Race {
     let mut game = Game::new(GameConfig::default());
     let (lo, hi) = game.track_bounds();
     let cars = game.cars().len();
@@ -21,22 +35,32 @@ fn full_race_with_the_player_on_autopilot() {
     assert_eq!(game.cars()[0].position, cars as u32);
 
     let mut time = 0.0;
+    let mut frames = 0u32;
     let mut player_done_at = None;
     let mut positions_seen = Vec::new();
     let mut stuck = 0.0;
+    let mut presses = 0;
+    let mut next_sample = 0.0;
     loop {
+        let frame = frame_time(frames);
         let controls = game.autopilot();
-        game.update(FRAME, controls);
-        time += FRAME;
+        game.update(frame, controls);
+        time += frame;
+        frames += 1;
         let hud = game.hud();
         // Like a human player: press "recover" when stuck against something.
         stuck = if hud.phase == Phase::Racing && hud.speed_kmh < 3.0 {
-            stuck + FRAME
+            stuck + frame
         } else {
             0.0
         };
         if stuck > 3.0 {
+            println!(
+                "player stuck at {:.1} m, pressing recover",
+                game.location(0).distance
+            );
             game.recover();
+            presses += 1;
             stuck = 0.0;
         }
         for v in game.cars() {
@@ -70,8 +94,9 @@ fn full_race_with_the_player_on_autopilot() {
             );
         }
         assert!(hud.speed_kmh.is_finite() && hud.rpm.is_finite());
-        if (time / FRAME).round() as i32 % 500 == 0 {
+        if time >= next_sample {
             positions_seen.push(hud.position);
+            next_sample += 10.0;
         }
         if hud.phase == Phase::Finished && player_done_at.is_none() {
             player_done_at = Some(time);
@@ -97,12 +122,27 @@ fn full_race_with_the_player_on_autopilot() {
         );
     }
     let hud = game.hud();
+    assert_eq!(game.finish_order().len(), cars);
+    assert_eq!(hud.phase, Phase::Finished);
+    assert_eq!(
+        hud.best_lap,
+        game.lap_times(0).iter().copied().reduce(f32::min)
+    );
+    Race {
+        game,
+        player_done_at: player_done_at.expect("the player finished"),
+        positions_seen,
+        presses,
+    }
+}
+
+fn print_result(r: &Race) {
+    let game = &r.game;
     println!(
         "player finished in position {:?} after {}",
-        hud.finished_position,
-        mmss(player_done_at.unwrap() - 4.0)
+        game.hud().finished_position,
+        mmss(r.player_done_at - 4.0)
     );
-    println!("player position over the race (every 10 s): {positions_seen:?}");
     for (place, &i) in game.finish_order().iter().enumerate() {
         let laps: Vec<String> = game.lap_times(i).iter().map(|t| mmss(*t)).collect();
         println!(
@@ -113,11 +153,54 @@ fn full_race_with_the_player_on_autopilot() {
             game.recoveries(i)
         );
     }
-    assert_eq!(game.finish_order().len(), cars);
-    assert_eq!(hud.phase, Phase::Finished);
-    assert_eq!(
-        hud.best_lap,
-        game.lap_times(0).iter().copied().reduce(f32::min)
+}
+
+#[test]
+fn full_race_with_the_player_on_autopilot() {
+    let r = race(FRAME);
+    print_result(&r);
+    println!(
+        "player position over the race (every 10 s): {:?}",
+        r.positions_seen
+    );
+}
+
+/// The same race at the frame times a browser gives (the physics always steps at
+/// 50 Hz inside): every car finishes, the player is never stuck, and the
+/// automatic recovery of AI cars stays rare.
+#[test]
+fn race_holds_up_at_any_frame_rate() {
+    for frame in [1.0 / 50.0, 1.0 / 60.0, 1.0 / 144.0, 1.0 / 30.0] {
+        let r = race(frame);
+        println!("-- frame {:.2} ms", frame * 1000.0);
+        print_result(&r);
+        assert_clean(&r, &format!("frame {frame}"));
+    }
+    // A browser's frame times wander: 4 to 40 ms, a different pattern per seed.
+    for seed in [1u32, 2, 3] {
+        let mut state = seed.wrapping_mul(2_654_435_761);
+        let r = race_with(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            0.004 + 0.036 * (state % 1000) as f32 / 1000.0
+        });
+        println!("-- uneven frames, seed {seed}");
+        print_result(&r);
+        assert_clean(&r, &format!("uneven frames, seed {seed}"));
+    }
+}
+
+fn assert_clean(r: &Race, what: &str) {
+    assert_eq!(r.presses, 0, "{what}: the player got stuck");
+    // Contact between cars is chaotic: the same race differs between machines in
+    // the last bits of the float maths, and on some a first-lap touch leaves an AI
+    // car stuck until the game puts it back. That is what the automatic recovery
+    // is for, so allow it, but only rarely.
+    let recoveries: u32 = (0..r.game.cars().len()).map(|i| r.game.recoveries(i)).sum();
+    assert!(
+        recoveries <= 2,
+        "{what}: {recoveries} recoveries in one race"
     );
 }
 
@@ -257,40 +340,100 @@ fn lap_counting_ignores_wrong_way_crossings_and_recover_works() {
     assert!(game.location(0).distance > length - 40.0);
 }
 
+/// A sweep of hits on the barriers: round the lap (straights, tight corners,
+/// the widened hairpin exit), both sides, shallow to nearly square, 30 to 90 m/s,
+/// with start offsets that do not line up with the physics steps. In every case
+/// no corner of the car's body gets beyond the barrier face by more than a
+/// contact's worth, and the car never rises more than 1.5 m above the road.
 #[test]
 fn barriers_hold_a_car_that_hits_them_at_speed() {
+    use boost_sim::car::{BODY_CENTER, BODY_HALF};
+    // Contact penetration of a body corner into the wall face on a hard hit
+    // (the walls behind the face are 1.5 to 3 m thick).
+    const TOLERANCE: f32 = 0.5;
+    const MAX_RISE: f32 = 1.5;
     let mut game = Game::new(GameConfig {
         opponents: 0,
         laps: 1,
     });
     run(&mut game, 4.2, |_| Controls::default());
-    let barrier = boost_sim::track::BARRIER_OFFSET;
-    for (distance, angle, speed) in [
-        (150.0, 25.0, 60.0),
-        (700.0, -40.0, 75.0),
-        (2050.0, 60.0, 50.0),
-        (3300.0, -25.0, 85.0),
-    ] {
-        let start = pose_on_track(game.track(), distance, 0.0, 0.03);
-        let pose = boost_sim::Pose::new(
-            start.position,
-            start.rotation * Quat::axis_angle(Vec3::UP, angle),
-        );
-        game.place_car(0, pose);
-        game.set_car_velocity(0, pose.rotation.rotate(Vec3::FORWARD) * speed);
-        let mut widest = 0.0f32;
-        for _ in 0..200 {
-            game.update(
-                FRAME,
-                Controls {
-                    accelerator: 1.0,
-                    ..Default::default()
-                },
-            );
-            widest = widest.max(game.location(0).lateral.abs());
-            assert!(game.body_pose(0).position.y.is_finite());
+    let distances = [
+        150.0, 420.0, 700.0, 1200.0, 1650.0, 2050.0, 2500.0, 2800.0, 3300.0, 3900.0, 4300.0,
+        4650.0, 4950.0,
+    ];
+    let angles = [-80.0f32, -60.0, -40.0, -20.0, 20.0, 40.0, 60.0, 80.0];
+    let speeds = [30.0f32, 50.0, 70.0, 90.0];
+    let corners = [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
+    let mut cases = 0;
+    let mut worst_depth = (f32::MIN, String::new());
+    let mut worst_rise = (f32::MIN, String::new());
+    for distance in distances {
+        for angle in angles {
+            for speed in speeds {
+                cases += 1;
+                // Offsets along (not a multiple of a step's travel) and across the road.
+                let along = (cases % 5) as f32 * 0.37;
+                let across = ((cases % 3) as f32 - 1.0) * 2.0;
+                let start = pose_on_track(game.track(), distance + along, across, 0.03);
+                let pose = boost_sim::Pose::new(
+                    start.position,
+                    start.rotation * Quat::axis_angle(Vec3::UP, angle),
+                );
+                game.place_car(0, pose);
+                game.set_car_velocity(0, pose.rotation.rotate(Vec3::FORWARD) * speed);
+                let mut depth = f32::MIN;
+                let mut rise = f32::MIN;
+                // 1/60 s frames: the steps do not line up with the frames either.
+                for _ in 0..150 {
+                    game.update(
+                        1.0 / 60.0,
+                        Controls {
+                            accelerator: 1.0,
+                            ..Default::default()
+                        },
+                    );
+                    let body = game.body_pose(0);
+                    let here = game.location(0);
+                    assert!(
+                        body.position.x.is_finite()
+                            && body.position.y.is_finite()
+                            && body.position.z.is_finite()
+                    );
+                    rise = rise.max(body.position.y - here.height);
+                    for (sx, sz) in corners {
+                        let corner = body.transform_point(vec3(
+                            sx * BODY_HALF.x,
+                            BODY_CENTER.y,
+                            sz * BODY_HALF.z,
+                        ));
+                        let l = game.track().locate(corner, Some(here.index));
+                        let side = if l.lateral < 0.0 { 0 } else { 1 };
+                        if let Some(face) = game.track().barrier[l.index][side] {
+                            depth = depth.max(l.lateral.abs() - face);
+                        }
+                    }
+                }
+                let case =
+                    format!("{distance}+{along:.2} m, {across} m across, {angle}°, {speed} m/s");
+                if depth > worst_depth.0 {
+                    worst_depth = (depth, case.clone());
+                }
+                if rise > worst_rise.0 {
+                    worst_rise = (rise, case.clone());
+                }
+                assert!(
+                    depth < TOLERANCE,
+                    "{case}: a corner of the car got {depth:.2} m beyond the barrier face"
+                );
+                assert!(
+                    rise < MAX_RISE,
+                    "{case}: the car rose {rise:.2} m above the road"
+                );
+            }
         }
-        println!("hit at {distance} m, {angle}°, {speed} m/s: widest {widest:.2} m (barrier face at {barrier} m)");
-        assert!(widest < barrier, "went through the barrier: {widest} m");
     }
+    println!(
+        "{cases} hits; deepest corner {:.2} m beyond the barrier face ({}); highest {:.2} m above the road ({})",
+        worst_depth.0, worst_depth.1, worst_rise.0, worst_rise.1
+    );
 }

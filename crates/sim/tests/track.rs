@@ -2,7 +2,7 @@
 //! ground under the centreline where the centreline says.
 
 use boost_sim::game::track_world;
-use boost_sim::track::{Track, HALF_WIDTH, SIDES};
+use boost_sim::track::{Track, SIDES, WIDTH_UNITS_PER_POSITION_UNIT};
 use boost_sim::{vec3, Game, GameConfig};
 
 #[test]
@@ -86,16 +86,19 @@ fn barriers_and_verges_keep_clear_of_every_stretch() {
         for s in 0..2 {
             if let Some(b) = track.barrier_point(i, s) {
                 barrier_points += 1;
-                let d = track.distance_to_centreline(b);
+                // Clear of every stretch's road by 2 m, each with its own width on that side.
+                let d = track.distance_outside_road(b);
                 closest = closest.min(d);
+                assert!(d >= 2.0, "barrier point {i}/{s} only {d} m outside a road");
+                // Set back about 11 m from its own road edge.
+                let setback = track.barrier[i][s].unwrap() - track.half_width[i][s];
                 assert!(
-                    d >= HALF_WIDTH + 2.0,
-                    "barrier point {i}/{s} only {d} m from the centreline"
+                    (setback - boost_sim::track::BARRIER_SETBACK).abs() < 0.01 || setback >= 3.0
                 );
             }
         }
     }
-    println!("{barrier_points} barrier points, nearest {closest:.2} m from any centreline");
+    println!("{barrier_points} barrier points, nearest {closest:.2} m outside any road edge");
     assert!(barrier_points > n, "too few barriers: {barrier_points}");
     // Verge edges: nearer their own stretch than any other (no grass on another road).
     for i in (0..n).step_by(3) {
@@ -103,9 +106,10 @@ fn barriers_and_verges_keep_clear_of_every_stretch() {
             let p = track.points[i];
             let edge = p.position + p.right * (side * track.verge[i][s]);
             let d = track.distance_to_centreline(edge);
+            let outside = track.distance_outside_road(edge);
             assert!(
-                d >= HALF_WIDTH + 2.0 && d > track.verge[i][s] - 1.5,
-                "verge {i}/{s}: {d} m from a centreline, offset {}",
+                outside >= 2.0 && d > track.verge[i][s] - 1.5,
+                "verge {i}/{s}: {d} m from a centreline, {outside} m outside a road, offset {}",
                 track.verge[i][s]
             );
         }
@@ -121,9 +125,13 @@ fn ground_lies_under_every_centreline_point() {
     // exactly on a shared triangle edge can slip between the two triangles).
     let mut probes = Vec::new();
     for p in &track.points {
-        probes.push((p.position, p.right, 0.0));
-        let mid = track.sample(p.distance + track.spacing * 0.5);
-        for lateral in [-6.5, -3.0, 3.0, 6.5] {
+        // 1 cm past the sample: the sample itself lies exactly on a triangle edge.
+        let at = track.sample(p.distance + 0.01);
+        probes.push((at.position, at.right, 0.0));
+        let d = p.distance + track.spacing * 0.5;
+        let mid = track.sample(d);
+        let [left, right] = track.half_width_at(d);
+        for lateral in [-(left - 0.3), -3.0, 3.0, right - 0.3] {
             probes.push((mid.position, mid.right, lateral));
         }
     }
@@ -183,4 +191,59 @@ fn scenery_meshes_are_sound() {
         outline.len(),
         game.track_bounds()
     );
+}
+
+#[test]
+fn road_widths_follow_the_data() {
+    let track = Track::silverstone();
+    let base = (1728.0 / WIDTH_UNITS_PER_POSITION_UNIT / 26.2467) as f32;
+    let widest = (3785.0 / WIDTH_UNITS_PER_POSITION_UNIT / 26.2467) as f32;
+    println!("base half-width {base:.3} m, widest right {widest:.3} m");
+    // Raw row 579 sits at 579 segments of 128 units round the lap.
+    let row_579 = 579.0 * 128.0 / 26.2467;
+    let (mut best, mut at) = (0.0f32, 0.0f32);
+    for (p, w) in track.points.iter().zip(&track.half_width) {
+        if w[1] > best {
+            best = w[1];
+            at = p.distance;
+        }
+    }
+    let there = track.half_width_at(at);
+    println!("widest right side {best:.2} m at {at:.0} m (raw row 579 near {row_579:.0} m); left there {:.2} m", there[0]);
+    assert!(
+        (best - widest).abs() < 0.5,
+        "widest right half-width {best}"
+    );
+    assert!((at - row_579).abs() < 25.0, "widest point at {at} m");
+    assert!(
+        (there[0] - base).abs() < 0.02,
+        "left half-width at the hairpin exit {}",
+        there[0]
+    );
+    // Everywhere else: the base width on both sides.
+    let mut widened = 0.0;
+    for (p, w) in track.points.iter().zip(&track.half_width) {
+        assert!(
+            (w[0] - base).abs() < 0.02,
+            "left half-width {} at {} m",
+            w[0],
+            p.distance
+        );
+        if (p.distance - row_579).abs() > 150.0 {
+            assert!(
+                (w[1] - base).abs() < 0.02,
+                "right half-width {} at {} m",
+                w[1],
+                p.distance
+            );
+        }
+        if w[1] > base + 0.05 {
+            widened += track.spacing;
+        }
+    }
+    println!("right side wider than base for {widened:.0} m");
+    // Locate reports the local widths.
+    let p = track.sample(at);
+    let loc = track.locate(p.position + p.right * 3.0, None);
+    assert!((loc.half_width[1] - best).abs() < 0.1 && (loc.half_width[0] - base).abs() < 0.02);
 }

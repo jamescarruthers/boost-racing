@@ -12,7 +12,9 @@
 //! line, grid boxes; lifted 2–2.5 cm above the road, so a small depth bias or
 //! drawing them after the road avoids z-fighting), 5 barriers (walls 1 m high,
 //! 0.5 m thick). Triangle winding is not consistent; normals are (ground: up).
-//! The road is 14 m wide; the lowest road point is at y = 0 and the highest about 10.4 m.
+//! The road is about 13.2 m wide (6.58 m each side of the centreline, from the data's
+//! per-point widths; the right side widens to about 14.2 m at the exit of the hairpin
+//! near 2.8 km); the lowest road point is at y = 0 and the highest about 10.4 m.
 //!
 //! [`Game::track_outline`] is closed: its last point repeats the first.
 

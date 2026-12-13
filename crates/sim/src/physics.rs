@@ -1,11 +1,29 @@
 //! Rapier behind the car controller's `Physics` trait.
 //!
 //! Follows `demo/src/world.rs` of pe-car-controller. The differences: wheel
-//! rays see only fixed geometry (the track and barriers), never another car,
-//! and ground colliders may have no rigid body at all.
+//! rays see only fixed ground (never a barrier, nor another car), and ground
+//! colliders may have no rigid body at all.
 
 use pe_car_controller::prelude::*;
 use rapier3d::prelude as rp;
+
+/// Collision group of barrier walls. Wheel rays ignore it, so a wheel never
+/// stands on a wall (a car scraping a wall must not be lifted by its suspension).
+pub const WALL_GROUP: rp::Group = rp::Group::GROUP_2;
+
+/// The groups wheel rays (and [`RapierWorld::cast_fixed`]) test against: everything but walls.
+fn ground_rays() -> rp::InteractionGroups {
+    rp::InteractionGroups::new(
+        rp::Group::GROUP_1,
+        rp::Group::ALL.difference(WALL_GROUP),
+        rp::InteractionTestMode::And,
+    )
+}
+
+/// Collision groups for a barrier wall: hit by bodies, invisible to wheel rays.
+pub fn wall_groups() -> rp::InteractionGroups {
+    rp::InteractionGroups::new(WALL_GROUP, rp::Group::ALL, rp::InteractionTestMode::And)
+}
 
 /// m/s², down.
 pub const GRAVITY: f32 = 9.81;
@@ -153,7 +171,9 @@ impl RapierWorld {
         direction: Vec3,
         max_distance: f32,
     ) -> Option<(f32, Vec3, Surface)> {
-        let filter = rp::QueryFilter::only_fixed().exclude_sensors();
+        let filter = rp::QueryFilter::only_fixed()
+            .exclude_sensors()
+            .groups(ground_rays());
         let query = self.broad_phase.as_query_pipeline(
             self.narrow_phase.query_dispatcher(),
             &self.bodies,
@@ -207,10 +227,11 @@ impl Physics for RapierWorld {
         max_distance: Real,
         ignore: BodyHandle,
     ) -> Option<RayHit> {
-        // Wheels stand on fixed geometry only: never on their own body, nor on another car.
+        // Wheels stand on fixed ground only: never on their own body, another car or a wall.
         let filter = rp::QueryFilter::only_fixed()
             .exclude_sensors()
-            .exclude_rigid_body(rapier_handle(ignore));
+            .exclude_rigid_body(rapier_handle(ignore))
+            .groups(ground_rays());
         let query = self.broad_phase.as_query_pipeline(
             self.narrow_phase.query_dispatcher(),
             &self.bodies,

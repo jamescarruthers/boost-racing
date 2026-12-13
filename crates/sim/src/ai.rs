@@ -1,7 +1,7 @@
 //! AI drivers: follow a racing line with look-ahead steering, and a speed
 //! profile from the curvature ahead.
 
-use crate::track::{Location, Track, HALF_WIDTH};
+use crate::track::{Location, Track};
 use pe_car_controller::prelude::{Pose, Vec3};
 
 /// m/s², gravity used for the speed profile.
@@ -10,6 +10,8 @@ const G: f32 = 9.81;
 const LATERAL_GRIP: f32 = 0.88;
 /// Braking the profile plans with at pace 1, in g.
 const BRAKING_GRIP: f32 = 0.8;
+/// Speed (m/s) at which the AI doubles its steering for the same path curvature.
+const UNDERSTEER_SPEED: f32 = 45.0;
 /// m/s, highest planned speed.
 const TOP_SPEED: f32 = 95.0;
 
@@ -73,9 +75,11 @@ impl Ai {
         // Racing line: towards the inside of each bend, wide on the way in and out.
         let wide = smooth_closed(&raw, (35.0 / ds) as usize);
         let line: Vec<f32> = wide.iter().map(|k| 4.2 * (k * 110.0).tanh()).collect();
+        // Kept 1.6 m inside each edge (the extra width at the hairpin exit is usable).
         let line: Vec<f32> = smooth_closed(&line, (20.0 / ds) as usize)
             .iter()
-            .map(|l| (l + bias).clamp(-5.0, 5.0))
+            .zip(&track.half_width)
+            .map(|(l, w)| (l + bias).clamp(-(w[0] - 1.6), w[1] - 1.6))
             .collect();
 
         // Speed: v = sqrt(a / |k|) on the curvature of the line, then a backward pass for braking.
@@ -162,8 +166,8 @@ impl Ai {
         let look = (10.0 + 0.75 * speed).clamp(12.0, 60.0);
         let target_d = location.distance + look;
         let p = track.sample(target_d);
-        let lateral =
-            (self.line_at(track, target_d) + dodge).clamp(-(HALF_WIDTH - 1.6), HALF_WIDTH - 1.6);
+        let [left, right] = track.half_width_at(target_d);
+        let lateral = (self.line_at(track, target_d) + dodge).clamp(-(left - 1.6), right - 1.6);
         let target = p.position + p.right * lateral;
         let local = pose.inverse_transform_point(target);
         let d2 = (local.x * local.x + local.z * local.z).max(1.0);
@@ -171,7 +175,10 @@ impl Ai {
         let steer = if v < -0.5 {
             0.0
         } else {
-            (curvature * min_turn_radius).clamp(-1.0, 1.0)
+            // The tyres slip more as the speed rises, so the car turns less than the
+            // wheels point: steer a little more at speed (an understeer allowance).
+            let understeer = 1.0 + (v / UNDERSTEER_SPEED).powi(2);
+            (curvature * min_turn_radius * understeer).clamp(-1.0, 1.0)
         };
 
         // Speed: the lowest target over the next half second, so braking starts in time.

@@ -2,8 +2,8 @@
 
 use crate::ai::{Ai, Other, Wish};
 use crate::car;
-use crate::physics::{from_rp, to_rp, RapierWorld};
-use crate::track::{Location, Track, HALF_WIDTH, KERB_WIDTH};
+use crate::physics::{from_rp, to_rp, wall_groups, RapierWorld};
+use crate::track::{Location, Track, KERB_WIDTH, SIDES};
 use crate::{CarView, Controls, GameConfig, Hud, MeshData, Phase};
 use pe_car_controller::fixed_step::FixedStep;
 use pe_car_controller::prelude::*;
@@ -59,29 +59,79 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
             .user_data(grass_id)
             .friction(0.6),
     );
-    // Barriers: one box per segment, 1 m thick behind the inner face, low friction so cars slide along.
-    let thickness = 1.0;
-    for (a, b, outward) in track.barrier_segments() {
-        let along = b - a;
-        let length = vec3(along.x, 0.0, along.z).length();
-        if length < 0.05 {
-            continue;
-        }
-        let low = a.y.min(b.y) - 0.6;
-        let high = a.y.max(b.y) + crate::track::BARRIER_HEIGHT;
-        let mid = (a + b) * 0.5 + outward * (thickness * 0.5);
-        let yaw = along.x.atan2(along.z);
-        world.add_static(
-            rp::ColliderBuilder::cuboid(thickness * 0.5, (high - low) * 0.5, length * 0.5 + 0.15)
+    // Barriers: one box per segment, much taller and thicker than the drawn 1 m wall so no
+    // car can roll, climb or tunnel past it, overlapping its neighbours so corners have no
+    // gaps. Low friction so cars slide along. Wheel rays ignore walls (see `physics`).
+    let n = track.count();
+    for (side, sign) in SIDES.iter().enumerate() {
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (Some(a), Some(b)) = (track.barrier_point(i, side), track.barrier_point(j, side))
+            else {
+                continue;
+            };
+            let outward = (track.points[i].right + track.points[j].right).normalize() * *sign;
+            let along = b - a;
+            let length = vec3(along.x, 0.0, along.z).length();
+            if length < 0.05 {
+                continue;
+            }
+            let thickness = wall_thickness(track, side, i, a, b, outward);
+            let low = a.y.min(b.y) - WALL_BELOW;
+            let high = a.y.max(b.y) + WALL_HEIGHT;
+            let mid = (a + b) * 0.5 + outward * (thickness * 0.5);
+            let yaw = along.x.atan2(along.z);
+            world.add_static(
+                rp::ColliderBuilder::cuboid(
+                    thickness * 0.5,
+                    (high - low) * 0.5,
+                    length * 0.5 + WALL_OVERLAP,
+                )
                 .translation(rp::Vector::new(mid.x, (high + low) * 0.5, mid.z))
                 .rotation(rp::Vector::new(0.0, yaw, 0.0))
+                .collision_groups(wall_groups())
                 .user_data(asphalt_id)
                 .friction(0.05)
-                .restitution(0.1),
-        );
+                .friction_combine_rule(rp::CoefficientCombineRule::Min)
+                .restitution(0.0)
+                .restitution_combine_rule(rp::CoefficientCombineRule::Min),
+            );
+        }
     }
     world.step(); // fills the broad phase, so ray casts work before the first race step
     world
+}
+
+/// Height of the barrier collision walls above the road (the drawn barrier is 1 m).
+pub const WALL_HEIGHT: f32 = 8.0;
+/// How far the barrier collision walls reach below the road.
+const WALL_BELOW: f32 = 1.0;
+/// Thickness of a barrier collision wall behind its face, where there is room.
+pub const WALL_THICKNESS: f32 = 3.0;
+/// Each wall box reaches this far past each end of its segment.
+const WALL_OVERLAP: f32 = 0.5;
+
+/// The thickest wall (up to [`WALL_THICKNESS`]) whose back stays nearer its own
+/// stretch of road than any other, so it never pokes out beyond the far side of
+/// a barrier that faces another stretch.
+fn wall_thickness(track: &Track, side: usize, own: usize, a: Vec3, b: Vec3, outward: Vec3) -> f32 {
+    let n = track.count();
+    // Where the verge runs on well behind the barrier, the space behind it is this stretch's own.
+    let room = |i: usize| track.verge[i][side] - track.barrier[i][side].unwrap_or(f32::MAX);
+    if room(own).min(room((own + 1) % n)) >= WALL_THICKNESS + 0.5 {
+        return WALL_THICKNESS;
+    }
+    let reach = (60.0 / track.spacing) as usize;
+    [WALL_THICKNESS, 2.0, 1.5]
+        .into_iter()
+        .find(|&t| {
+            [a, (a + b) * 0.5, b].iter().all(|p| {
+                let at = track.locate(*p + outward * t, None).index;
+                let gap = at.abs_diff(own);
+                gap.min(n - gap) <= reach
+            })
+        })
+        .unwrap_or(1.0)
 }
 
 /// A pose on the track at a distance and lateral offset, the body origin on the road, facing along it.
@@ -212,9 +262,20 @@ impl Game {
         let clock = FixedStep::default();
         let mut world = track_world(&track, clock.step);
         let count = config.opponents + 1;
-        // Two-wide staggered grid behind the line: 8 m between cars on one side, 4 m between rows.
+        // Two-wide staggered grid behind the line: 8 m between cars on one side, 4 m
+        // between rows, each column 42 % of the half-width at the line out from the centre.
+        let [left, right] = track.half_width_at(0.0);
         let slots: Vec<(f32, f32)> = (0..count)
-            .map(|k| (-(5.0 + 4.0 * k as f32), if k % 2 == 0 { -2.8 } else { 2.8 }))
+            .map(|k| {
+                (
+                    -(5.0 + 4.0 * k as f32),
+                    if k % 2 == 0 {
+                        -0.42 * left
+                    } else {
+                        0.42 * right
+                    },
+                )
+            })
             .collect();
         let scenery = track.scenery(&slots);
         let mut lo = [f32::MAX; 3];
@@ -489,6 +550,9 @@ impl Game {
             r.car.simulate(&mut self.world, dt);
         }
         self.world.step();
+        for r in &self.racers {
+            car::stabilise(&mut self.world, r.body);
+        }
 
         if !held {
             self.race_time += dt;
@@ -532,7 +596,7 @@ impl Game {
         for i in to_recover {
             // Out of the way of other cars: the clearest of three lanes.
             let here = self.racers[i].location;
-            let lane = [0.0, -4.0, 4.0]
+            let lane = [0.0, -0.6 * here.half_width[0], 0.6 * here.half_width[1]]
                 .into_iter()
                 .map(|lane| {
                     let p = pose_on_track(&self.track, here.distance, lane, 0.0).position;
@@ -619,8 +683,9 @@ impl Game {
                     .current
                     .transform_point(w.local_mount - Vec3::UP * w.spring_length);
                 let loc = self.track.locate(centre, Some(r.location.index));
-                let kerb = self.track.kerb[loc.index][if loc.lateral < 0.0 { 0 } else { 1 }];
-                if loc.lateral.abs() > HALF_WIDTH + kerb.min(KERB_WIDTH) {
+                let side = if loc.lateral < 0.0 { 0 } else { 1 };
+                let kerb = self.track.kerb[loc.index][side];
+                if loc.lateral.abs() > loc.half_width[side] + kerb.min(KERB_WIDTH) {
                     off_track = true;
                 }
                 let _ = s;

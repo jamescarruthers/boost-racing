@@ -4,13 +4,14 @@
 use boost_sim::ai::Ai;
 use boost_sim::car;
 use boost_sim::game::{pose_on_track, track_world, LapState};
-use boost_sim::track::{Track, HALF_WIDTH, KERB_WIDTH};
+use boost_sim::track::{Track, KERB_WIDTH};
 use pe_car_controller::prelude::*;
 
 const DT: f32 = 0.02;
 
 /// Drives one lap from a standing start just behind the line, then a flying
-/// lap. Returns (standing lap, flying lap, widest |lateral| of the body origin).
+/// lap. Returns (standing lap, flying lap, farthest the body origin got beyond
+/// the local road edge, m; negative = always on the road).
 fn drive(track: &Track, pace: f32) -> (f32, f32, f32) {
     let mut world = track_world(track, DT);
     let pose = pose_on_track(track, -5.0, 0.0, 0.03);
@@ -21,7 +22,7 @@ fn drive(track: &Track, pace: f32) -> (f32, f32, f32) {
     let mut time = 0.0;
     let mut laps = Vec::new();
     let mut last = 0.0;
-    let mut widest = 0.0f32;
+    let mut widest = f32::MIN;
     while laps.len() < 2 {
         assert!(
             time < 600.0,
@@ -52,8 +53,8 @@ fn drive(track: &Track, pace: f32) -> (f32, f32, f32) {
         let pose = world.pose(body);
         assert!(pose.position.y.is_finite());
         location = track.locate(pose.position, Some(location.index));
-        widest = widest.max(location.lateral.abs());
         let side = if location.lateral < 0.0 { 0 } else { 1 };
+        widest = widest.max(location.lateral.abs() - location.half_width[side]);
         assert!(
             location.lateral.abs() < track.verge[location.index][side],
             "left the verge at {} m: lateral {}",
@@ -89,15 +90,33 @@ fn ai_car_alone_laps_on_the_road_in_a_believable_time() {
         println!("pace {pace}: the speed plan alone gives {}", mmss(plan));
         let (standing, flying, widest) = drive(&track, pace);
         println!(
-            "pace {pace}: standing lap {}, flying lap {}, widest {widest:.2} m from the centreline (road edge {HALF_WIDTH}, kerb to {})",
+            "pace {pace}: standing lap {}, flying lap {}, farthest {widest:.2} m beyond the road edge (kerbs reach {KERB_WIDTH} m)",
             mmss(standing),
             mmss(flying),
-            HALF_WIDTH + KERB_WIDTH
         );
         assert!(flying > 115.0 && flying < 160.0, "flying lap {flying} s");
         assert!(
-            widest < HALF_WIDTH + KERB_WIDTH + 1.5,
-            "ran wide: {widest} m"
+            widest < KERB_WIDTH + 1.5,
+            "ran wide: {widest} m beyond the edge"
         );
     }
+}
+
+/// The AI may use the extra width at the hairpin exit, but must not need it:
+/// with the right side held at the base width it still laps on the road.
+#[test]
+fn ai_does_not_need_the_widened_hairpin_exit() {
+    let mut track = Track::silverstone();
+    for w in &mut track.half_width {
+        w[1] = w[0];
+    }
+    let (_, flying, widest) = drive(&track, 1.0);
+    println!(
+        "base width everywhere: flying lap {}, farthest {widest:.2} m beyond the road edge",
+        mmss(flying)
+    );
+    assert!(
+        widest < KERB_WIDTH + 1.5,
+        "ran wide: {widest} m beyond the edge"
+    );
 }
