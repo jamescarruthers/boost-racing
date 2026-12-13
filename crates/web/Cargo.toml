@@ -1,0 +1,12 @@
+[package]
+name = "boost-racing"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Boost Racing: the wgpu renderer and browser front end"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+boost-sim = { path = "../sim" }
