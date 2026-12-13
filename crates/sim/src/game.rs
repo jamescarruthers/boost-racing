@@ -216,7 +216,16 @@ impl Game {
         // between rows, each column 42 % of the half-width at the line out from the centre.
         let [left, right] = track.half_width_at(0.0);
         let slots: Vec<(f32, f32)> = (0..count)
-            .map(|k| (-(5.0 + 4.0 * k as f32), if k % 2 == 0 { -0.42 * left } else { 0.42 * right }))
+            .map(|k| {
+                (
+                    -(5.0 + 4.0 * k as f32),
+                    if k % 2 == 0 {
+                        -0.42 * left
+                    } else {
+                        0.42 * right
+                    },
+                )
+            })
             .collect();
         let scenery = track.scenery(&slots);
         let mut lo = [f32::MAX; 3];

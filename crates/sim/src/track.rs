@@ -163,9 +163,18 @@ struct RawPoint {
 
 fn parse_csv() -> Vec<RawPoint> {
     let mut lines = CSV.lines();
-    let header: Vec<&str> = lines.next().unwrap_or("").split(',').map(|h| h.trim()).collect();
+    let header: Vec<&str> = lines
+        .next()
+        .unwrap_or("")
+        .split(',')
+        .map(|h| h.trim())
+        .collect();
     let column = |name: &str| header.iter().position(|h| *h == name);
-    let (cx, cy, cz) = (column("x").unwrap_or(1), column("y").unwrap_or(2), column("z").unwrap_or(3));
+    let (cx, cy, cz) = (
+        column("x").unwrap_or(1),
+        column("y").unwrap_or(2),
+        column("z").unwrap_or(3),
+    );
     let (cb, cc) = (column("base_half_width"), column("current_half_width"));
     let width = |raw: f64| raw / WIDTH_UNITS_PER_POSITION_UNIT / UNITS_PER_METRE;
     let mut out = Vec::new();
@@ -174,7 +183,9 @@ fn parse_csv() -> Vec<RawPoint> {
             continue;
         }
         let f: Vec<&str> = line.split(',').collect();
-        let num = |c: Option<usize>| -> Option<f64> { c.and_then(|c| f.get(c)).and_then(|v| v.trim().parse().ok()) };
+        let num = |c: Option<usize>| -> Option<f64> {
+            c.and_then(|c| f.get(c)).and_then(|v| v.trim().parse().ok())
+        };
         let base = num(cb).unwrap_or(1728.0);
         let current = num(cc).unwrap_or(base);
         out.push(RawPoint {
@@ -376,7 +387,9 @@ impl Track {
 
         // Half-widths: each raw row sits at the start of its spline segment;
         // interpolate along the resampled line, then smooth a little.
-        let raw_distance: Vec<f64> = (0..=n).map(|i| cumulative[(i * SUB).min(n * SUB)]).collect();
+        let raw_distance: Vec<f64> = (0..=n)
+            .map(|i| cumulative[(i * SUB).min(n * SUB)])
+            .collect();
         let mut widths = [vec![0.0f64; count], vec![0.0f64; count]];
         let mut j = 0;
         for i in 0..count {
@@ -384,14 +397,17 @@ impl Track {
             while j + 1 < n && raw_distance[j + 1] <= d {
                 j += 1;
             }
-            let w = ((d - raw_distance[j]) / (raw_distance[j + 1] - raw_distance[j]).max(1e-9)).clamp(0.0, 1.0);
+            let w = ((d - raw_distance[j]) / (raw_distance[j + 1] - raw_distance[j]).max(1e-9))
+                .clamp(0.0, 1.0);
             let (a, b) = (&rows[j], &rows[(j + 1) % n]);
             widths[0][i] = a.base_half_width + (b.base_half_width - a.base_half_width) * w;
             widths[1][i] = a.current_half_width + (b.current_half_width - a.current_half_width) * w;
         }
         smooth_closed(&mut widths[0], 2);
         smooth_closed(&mut widths[1], 2);
-        let half_width: Vec<[f32; 2]> = (0..count).map(|i| [widths[0][i] as f32, widths[1][i] as f32]).collect();
+        let half_width: Vec<[f32; 2]> = (0..count)
+            .map(|i| [widths[0][i] as f32, widths[1][i] as f32])
+            .collect();
 
         // Frames and curvature.
         let ds32 = ds as f32;
@@ -502,7 +518,11 @@ impl Track {
                     good = o;
                     o += 0.5;
                 }
-                allowed[i][s] = if o > most { most } else { (good - 0.5).max(edge) };
+                allowed[i][s] = if o > most {
+                    most
+                } else {
+                    (good - 0.5).max(edge)
+                };
             }
         }
         // Smooth without ever exceeding the allowed offset: a running minimum, then a mean.

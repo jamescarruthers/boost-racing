@@ -95,7 +95,10 @@ fn ai_car_alone_laps_on_the_road_in_a_believable_time() {
             mmss(flying),
         );
         assert!(flying > 115.0 && flying < 160.0, "flying lap {flying} s");
-        assert!(widest < KERB_WIDTH + 1.5, "ran wide: {widest} m beyond the edge");
+        assert!(
+            widest < KERB_WIDTH + 1.5,
+            "ran wide: {widest} m beyond the edge"
+        );
     }
 }
 
@@ -112,5 +115,8 @@ fn ai_does_not_need_the_widened_hairpin_exit() {
         "base width everywhere: flying lap {}, farthest {widest:.2} m beyond the road edge",
         mmss(flying)
     );
-    assert!(widest < KERB_WIDTH + 1.5, "ran wide: {widest} m beyond the edge");
+    assert!(
+        widest < KERB_WIDTH + 1.5,
+        "ran wide: {widest} m beyond the edge"
+    );
 }

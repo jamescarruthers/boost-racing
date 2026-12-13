@@ -10,6 +10,8 @@ const G: f32 = 9.81;
 const LATERAL_GRIP: f32 = 0.88;
 /// Braking the profile plans with at pace 1, in g.
 const BRAKING_GRIP: f32 = 0.8;
+/// Speed (m/s) at which the AI doubles its steering for the same path curvature.
+const UNDERSTEER_SPEED: f32 = 45.0;
 /// m/s, highest planned speed.
 const TOP_SPEED: f32 = 95.0;
 
@@ -173,7 +175,10 @@ impl Ai {
         let steer = if v < -0.5 {
             0.0
         } else {
-            (curvature * min_turn_radius).clamp(-1.0, 1.0)
+            // The tyres slip more as the speed rises, so the car turns less than the
+            // wheels point: steer a little more at speed (an understeer allowance).
+            let understeer = 1.0 + (v / UNDERSTEER_SPEED).powi(2);
+            (curvature * min_turn_radius * understeer).clamp(-1.0, 1.0)
         };
 
         // Speed: the lowest target over the next half second, so braking starts in time.

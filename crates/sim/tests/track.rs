@@ -92,7 +92,9 @@ fn barriers_and_verges_keep_clear_of_every_stretch() {
                 assert!(d >= 2.0, "barrier point {i}/{s} only {d} m outside a road");
                 // Set back about 11 m from its own road edge.
                 let setback = track.barrier[i][s].unwrap() - track.half_width[i][s];
-                assert!((setback - boost_sim::track::BARRIER_SETBACK).abs() < 0.01 || setback >= 3.0);
+                assert!(
+                    (setback - boost_sim::track::BARRIER_SETBACK).abs() < 0.01 || setback >= 3.0
+                );
             }
         }
     }
@@ -208,15 +210,32 @@ fn road_widths_follow_the_data() {
     }
     let there = track.half_width_at(at);
     println!("widest right side {best:.2} m at {at:.0} m (raw row 579 near {row_579:.0} m); left there {:.2} m", there[0]);
-    assert!((best - widest).abs() < 0.5, "widest right half-width {best}");
+    assert!(
+        (best - widest).abs() < 0.5,
+        "widest right half-width {best}"
+    );
     assert!((at - row_579).abs() < 25.0, "widest point at {at} m");
-    assert!((there[0] - base).abs() < 0.02, "left half-width at the hairpin exit {}", there[0]);
+    assert!(
+        (there[0] - base).abs() < 0.02,
+        "left half-width at the hairpin exit {}",
+        there[0]
+    );
     // Everywhere else: the base width on both sides.
     let mut widened = 0.0;
     for (p, w) in track.points.iter().zip(&track.half_width) {
-        assert!((w[0] - base).abs() < 0.02, "left half-width {} at {} m", w[0], p.distance);
+        assert!(
+            (w[0] - base).abs() < 0.02,
+            "left half-width {} at {} m",
+            w[0],
+            p.distance
+        );
         if (p.distance - row_579).abs() > 150.0 {
-            assert!((w[1] - base).abs() < 0.02, "right half-width {} at {} m", w[1], p.distance);
+            assert!(
+                (w[1] - base).abs() < 0.02,
+                "right half-width {} at {} m",
+                w[1],
+                p.distance
+            );
         }
         if w[1] > base + 0.05 {
             widened += track.spacing;
