@@ -78,8 +78,9 @@ pub fn settings() -> VehicleSettings {
     s.max_brake_torque = 4500.0; // N·m per wheel, estimate
     s.max_handbrake_torque = 8000.0;
     s.speed_limit = 0.0;
-    // m², tuned so the top speed comes out near the F40's 324 km/h (the real Cd·A is
-    // nearer 0.63; the model loses more to the tyres at speed than a real car).
+    // m², tuned so the top speed comes out near the F40's 324 km/h. The real Cd·A
+    // is nearer 0.63, but the controller's tyres pass on less drive at high speed
+    // than the force balance predicts (pe-car-controller docs/testing.md, "Top speed").
     s.drag_area = 0.42;
 
     // Springs (estimates): about 8 cm of the 22 cm travel used at rest.
