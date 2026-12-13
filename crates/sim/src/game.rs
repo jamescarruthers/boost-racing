@@ -3,7 +3,7 @@
 use crate::ai::{Ai, Other, Wish};
 use crate::car;
 use crate::physics::{from_rp, to_rp, RapierWorld};
-use crate::track::{Location, Track, HALF_WIDTH, KERB_WIDTH};
+use crate::track::{Location, Track, KERB_WIDTH};
 use crate::{CarView, Controls, GameConfig, Hud, MeshData, Phase};
 use pe_car_controller::fixed_step::FixedStep;
 use pe_car_controller::prelude::*;
@@ -212,9 +212,11 @@ impl Game {
         let clock = FixedStep::default();
         let mut world = track_world(&track, clock.step);
         let count = config.opponents + 1;
-        // Two-wide staggered grid behind the line: 8 m between cars on one side, 4 m between rows.
+        // Two-wide staggered grid behind the line: 8 m between cars on one side, 4 m
+        // between rows, each column 42 % of the half-width at the line out from the centre.
+        let [left, right] = track.half_width_at(0.0);
         let slots: Vec<(f32, f32)> = (0..count)
-            .map(|k| (-(5.0 + 4.0 * k as f32), if k % 2 == 0 { -2.8 } else { 2.8 }))
+            .map(|k| (-(5.0 + 4.0 * k as f32), if k % 2 == 0 { -0.42 * left } else { 0.42 * right }))
             .collect();
         let scenery = track.scenery(&slots);
         let mut lo = [f32::MAX; 3];
@@ -532,7 +534,7 @@ impl Game {
         for i in to_recover {
             // Out of the way of other cars: the clearest of three lanes.
             let here = self.racers[i].location;
-            let lane = [0.0, -4.0, 4.0]
+            let lane = [0.0, -0.6 * here.half_width[0], 0.6 * here.half_width[1]]
                 .into_iter()
                 .map(|lane| {
                     let p = pose_on_track(&self.track, here.distance, lane, 0.0).position;
@@ -619,8 +621,9 @@ impl Game {
                     .current
                     .transform_point(w.local_mount - Vec3::UP * w.spring_length);
                 let loc = self.track.locate(centre, Some(r.location.index));
-                let kerb = self.track.kerb[loc.index][if loc.lateral < 0.0 { 0 } else { 1 }];
-                if loc.lateral.abs() > HALF_WIDTH + kerb.min(KERB_WIDTH) {
+                let side = if loc.lateral < 0.0 { 0 } else { 1 };
+                let kerb = self.track.kerb[loc.index][side];
+                if loc.lateral.abs() > loc.half_width[side] + kerb.min(KERB_WIDTH) {
                     off_track = true;
                 }
                 let _ = s;

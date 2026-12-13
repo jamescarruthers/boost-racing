@@ -1,7 +1,7 @@
 //! AI drivers: follow a racing line with look-ahead steering, and a speed
 //! profile from the curvature ahead.
 
-use crate::track::{Location, Track, HALF_WIDTH};
+use crate::track::{Location, Track};
 use pe_car_controller::prelude::{Pose, Vec3};
 
 /// m/s², gravity used for the speed profile.
@@ -73,9 +73,11 @@ impl Ai {
         // Racing line: towards the inside of each bend, wide on the way in and out.
         let wide = smooth_closed(&raw, (35.0 / ds) as usize);
         let line: Vec<f32> = wide.iter().map(|k| 4.2 * (k * 110.0).tanh()).collect();
+        // Kept 1.6 m inside each edge (the extra width at the hairpin exit is usable).
         let line: Vec<f32> = smooth_closed(&line, (20.0 / ds) as usize)
             .iter()
-            .map(|l| (l + bias).clamp(-5.0, 5.0))
+            .zip(&track.half_width)
+            .map(|(l, w)| (l + bias).clamp(-(w[0] - 1.6), w[1] - 1.6))
             .collect();
 
         // Speed: v = sqrt(a / |k|) on the curvature of the line, then a backward pass for braking.
@@ -162,8 +164,8 @@ impl Ai {
         let look = (10.0 + 0.75 * speed).clamp(12.0, 60.0);
         let target_d = location.distance + look;
         let p = track.sample(target_d);
-        let lateral =
-            (self.line_at(track, target_d) + dodge).clamp(-(HALF_WIDTH - 1.6), HALF_WIDTH - 1.6);
+        let [left, right] = track.half_width_at(target_d);
+        let lateral = (self.line_at(track, target_d) + dodge).clamp(-(left - 1.6), right - 1.6);
         let target = p.position + p.right * lateral;
         let local = pose.inverse_transform_point(target);
         let d2 = (local.x * local.x + local.z * local.z).max(1.0);
