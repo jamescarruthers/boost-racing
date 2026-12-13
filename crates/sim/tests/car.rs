@@ -24,10 +24,17 @@ fn car_at_rest_on_the_grid_settles_and_stays() {
         for (i, s) in start.iter().enumerate() {
             let p = game.body_pose(i);
             worst_move = worst_move.max((p.position - s.position).length());
-            let dot = (p.rotation.x * s.rotation.x + p.rotation.y * s.rotation.y + p.rotation.z * s.rotation.z + p.rotation.w * s.rotation.w).abs();
+            let dot = (p.rotation.x * s.rotation.x
+                + p.rotation.y * s.rotation.y
+                + p.rotation.z * s.rotation.z
+                + p.rotation.w * s.rotation.w)
+                .abs();
             worst_turn = worst_turn.max(2.0 * dot.min(1.0).acos().to_degrees());
             let v = game.vehicle(i);
-            assert!(v.wheels().all(|w| w.is_grounded), "car {i} has a wheel in the air");
+            assert!(
+                v.wheels().all(|w| w.is_grounded),
+                "car {i} has a wheel in the air"
+            );
         }
     }
     println!("at rest: moved {worst_move:.4} m, turned {worst_turn:.3}°");
@@ -39,17 +46,32 @@ fn car_at_rest_on_the_grid_settles_and_stays() {
     let pose = game.body_pose(0);
     let road = game.location(0).height;
     println!("body origin {:.3} m above the road", pose.position.y - road);
-    assert!((pose.position.y - road).abs() < 0.03, "body origin {} m above the road", pose.position.y - road);
-    for (w, s) in v.wheels().zip(v.settings().axles.iter().flat_map(|a| [a, a])) {
+    assert!(
+        (pose.position.y - road).abs() < 0.03,
+        "body origin {} m above the road",
+        pose.position.y - road
+    );
+    for (w, s) in v
+        .wheels()
+        .zip(v.settings().axles.iter().flat_map(|a| [a, a]))
+    {
         let local_height = w.local_mount.y - w.spring_length;
-        assert!((local_height - s.wheel_radius).abs() < 0.03, "wheel centre at {local_height}, radius {}", s.wheel_radius);
+        assert!(
+            (local_height - s.wheel_radius).abs() < 0.03,
+            "wheel centre at {local_height}, radius {}",
+            s.wheel_radius
+        );
     }
 }
 
 fn flat_world() -> RapierWorld {
     let mut world = RapierWorld::new(DT);
     let id = world.surface_id(Surface::DRY_ASPHALT);
-    world.add_static(rp::ColliderBuilder::cuboid(200.0, 0.5, 6000.0).translation(rp::Vector::new(0.0, -0.5, 5800.0)).user_data(id));
+    world.add_static(
+        rp::ColliderBuilder::cuboid(200.0, 0.5, 6000.0)
+            .translation(rp::Vector::new(0.0, -0.5, 5800.0))
+            .user_data(id),
+    );
     world.step();
     world
 }
@@ -57,11 +79,24 @@ fn flat_world() -> RapierWorld {
 #[test]
 fn top_speed_and_acceleration() {
     let mut world = flat_world();
-    let (body, mut vehicle) = car::spawn(&mut world, Pose::new(vec3(0.0, 0.03, 0.0), Quat::IDENTITY));
+    let (body, mut vehicle) =
+        car::spawn(&mut world, Pose::new(vec3(0.0, 0.03, 0.0), Quat::IDENTITY));
     let mut driver = KeyboardDriver::new();
-    let step = |world: &mut RapierWorld, vehicle: &mut Vehicle, driver: &mut KeyboardDriver, accelerator: f32| {
+    let step = |world: &mut RapierWorld,
+                vehicle: &mut Vehicle,
+                driver: &mut KeyboardDriver,
+                accelerator: f32| {
         world.reset_forces();
-        vehicle.input = driver.update(DriverControls { accelerator, brake: 0.0, handbrake: 0.0, steer: 0.0 }, vehicle, DT);
+        vehicle.input = driver.update(
+            DriverControls {
+                accelerator,
+                brake: 0.0,
+                handbrake: 0.0,
+                steer: 0.0,
+            },
+            vehicle,
+            DT,
+        );
         vehicle.simulate(world, DT);
         world.step();
     };
@@ -108,14 +143,19 @@ fn lateral_grip_survey() {
     for speed in [20.0f32, 30.0, 45.0] {
         for assists in [AssistSettings::FULL, AssistSettings::OFF] {
             let mut world = flat_world();
-            let (body, mut vehicle) = car::spawn(&mut world, Pose::new(vec3(0.0, 0.03, 0.0), Quat::IDENTITY));
+            let (body, mut vehicle) =
+                car::spawn(&mut world, Pose::new(vec3(0.0, 0.03, 0.0), Quat::IDENTITY));
             vehicle.assists = assists;
             let mut best = (0.0f32, 0.0f32, 0.0f32);
             let mut t = 0.0f32;
             let mut smooth = 0.0f32;
             while t < 60.0 {
                 let v = vehicle.speed_forward;
-                let steer = if t < 15.0 { 0.0 } else { ((t - 15.0) / 45.0).min(1.0) };
+                let steer = if t < 15.0 {
+                    0.0
+                } else {
+                    ((t - 15.0) / 45.0).min(1.0)
+                };
                 let err = speed - v;
                 world.reset_forces();
                 vehicle.input = VehicleInput {
@@ -133,7 +173,10 @@ fn lateral_grip_survey() {
                     best = (smooth, steer, vehicle.slide_angle());
                 }
             }
-            println!("{speed} m/s, assists {}: best {:.2} g at steer {:.2}, slide {:.1}", assists.steering, best.0, best.1, best.2);
+            println!(
+                "{speed} m/s, assists {}: best {:.2} g at steer {:.2}, slide {:.1}",
+                assists.steering, best.0, best.1, best.2
+            );
         }
     }
 }

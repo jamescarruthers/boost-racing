@@ -116,7 +116,10 @@ pub struct GameConfig {
 
 impl Default for GameConfig {
     fn default() -> Self {
-        GameConfig { opponents: 5, laps: 3 }
+        GameConfig {
+            opponents: 5,
+            laps: 3,
+        }
     }
 }
 

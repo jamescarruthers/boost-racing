@@ -23,12 +23,29 @@ fn drive(track: &Track, pace: f32) -> (f32, f32, f32) {
     let mut last = 0.0;
     let mut widest = 0.0f32;
     while laps.len() < 2 {
-        assert!(time < 600.0, "no lap after {time} s; at {} m, lateral {}", location.distance, location.lateral);
+        assert!(
+            time < 600.0,
+            "no lap after {time} s; at {} m, lateral {}",
+            location.distance,
+            location.lateral
+        );
         let current = world.pose(body);
         let velocity = boost_sim::physics::from_rp(world.bodies[body].linvel());
-        let wish = ai.wish(track, &location, current, velocity, &[], vehicle.settings().min_turn_radius());
+        let wish = ai.wish(
+            track,
+            &location,
+            current,
+            velocity,
+            &[],
+            vehicle.settings().min_turn_radius(),
+        );
         world.reset_forces();
-        vehicle.input = VehicleInput { throttle: wish.throttle, brake: wish.brake, steer: wish.steer, ..Default::default() };
+        vehicle.input = VehicleInput {
+            throttle: wish.throttle,
+            brake: wish.brake,
+            steer: wish.steer,
+            ..Default::default()
+        };
         vehicle.simulate(&mut world, DT);
         world.step();
         time += DT;
@@ -43,7 +60,11 @@ fn drive(track: &Track, pace: f32) -> (f32, f32, f32) {
             location.distance,
             location.lateral
         );
-        assert!(pose.rotation.rotate(Vec3::UP).y > 0.8, "rolled over at {} m", location.distance);
+        assert!(
+            pose.rotation.rotate(Vec3::UP).y > 0.8,
+            "rolled over at {} m",
+            location.distance
+        );
         if lap.advance(location.distance, track.length) {
             laps.push(time - last);
             last = time;
@@ -60,7 +81,11 @@ fn mmss(t: f32) -> String {
 fn ai_car_alone_laps_on_the_road_in_a_believable_time() {
     let track = Track::silverstone();
     for pace in [1.0, 0.88] {
-        let plan: f32 = Ai::new(&track, pace, 0.0).speed.iter().map(|v| track.spacing / v).sum();
+        let plan: f32 = Ai::new(&track, pace, 0.0)
+            .speed
+            .iter()
+            .map(|v| track.spacing / v)
+            .sum();
         println!("pace {pace}: the speed plan alone gives {}", mmss(plan));
         let (standing, flying, widest) = drive(&track, pace);
         println!(
@@ -70,6 +95,9 @@ fn ai_car_alone_laps_on_the_road_in_a_believable_time() {
             HALF_WIDTH + KERB_WIDTH
         );
         assert!(flying > 115.0 && flying < 160.0, "flying lap {flying} s");
-        assert!(widest < HALF_WIDTH + KERB_WIDTH + 1.5, "ran wide: {widest} m");
+        assert!(
+            widest < HALF_WIDTH + KERB_WIDTH + 1.5,
+            "ran wide: {widest} m"
+        );
     }
 }

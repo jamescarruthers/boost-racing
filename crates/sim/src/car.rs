@@ -89,9 +89,12 @@ pub fn settings() -> VehicleSettings {
     let radii = [WHEEL_RADIUS_FRONT, WHEEL_RADIUS_REAR];
     let positions = [FRONT_AXLE_Z, REAR_AXLE_Z];
     let anti_roll = [14_000.0, 9_000.0]; // estimates
-    // The F40 runs far wider tyres at the rear (335 mm against 245 mm): more
-    // grip at the back keeps the mid-engined car stable under power (estimate).
-    let tires = [TireSettings::ultra_high_performance(), TireSettings::with_peak_grip(1.24, 0.012)];
+                                         // The F40 runs far wider tyres at the rear (335 mm against 245 mm): more
+                                         // grip at the back keeps the mid-engined car stable under power (estimate).
+    let tires = [
+        TireSettings::ultra_high_performance(),
+        TireSettings::with_peak_grip(1.24, 0.012),
+    ];
     for (i, axle) in s.axles.iter_mut().enumerate() {
         axle.position = positions[i];
         axle.track_width = TRACK_WIDTH;
@@ -122,12 +125,20 @@ pub fn spawn(world: &mut RapierWorld, pose: Pose) -> (rp::RigidBodyHandle, Vehic
     let settings = settings();
     let h = BODY_HALF;
     let k = settings.mass / 3.0;
-    let inertia = rp::Vector::new(k * (h.y * h.y + h.z * h.z), k * (h.x * h.x + h.z * h.z), k * (h.x * h.x + h.y * h.y));
+    let inertia = rp::Vector::new(
+        k * (h.y * h.y + h.z * h.z),
+        k * (h.x * h.x + h.z * h.z),
+        k * (h.x * h.x + h.y * h.y),
+    );
     let rotation = crate::physics::quat_to_rp(pose.rotation);
     let body = world.add(
         rp::RigidBodyBuilder::dynamic()
             .pose(rp::Pose::from_parts(to_rp(pose.position), rotation))
-            .additional_mass_properties(rp::MassProperties::new(to_rp(settings.center_of_mass), settings.mass, inertia))
+            .additional_mass_properties(rp::MassProperties::new(
+                to_rp(settings.center_of_mass),
+                settings.mass,
+                inertia,
+            ))
             .can_sleep(false)
             .ccd_enabled(true),
         rp::ColliderBuilder::cuboid(h.x, h.y, h.z)

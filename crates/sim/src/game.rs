@@ -25,7 +25,10 @@ pub const AI_COLORS: [[f32; 3]; 8] = [
     [0.45, 0.10, 0.45],
 ];
 /// Grip and rolling resistance of the grass: cutting a corner costs time.
-pub const GRASS: Surface = Surface { grip: 0.55, rolling_resistance: 0.05 };
+pub const GRASS: Surface = Surface {
+    grip: 0.55,
+    rolling_resistance: 0.05,
+};
 
 /// Builds the physics world of a track: road and kerbs (asphalt), verges and
 /// far ground (grass), barriers (low friction boxes).
@@ -35,8 +38,11 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
     let asphalt_id = world.surface_id(Surface::DRY_ASPHALT);
     let grass_id = world.surface_id(GRASS);
     let trimesh = |g: &crate::track::Geometry| {
-        rp::ColliderBuilder::trimesh(g.vertices.iter().map(|v| to_rp(*v)).collect(), g.triangles.clone())
-            .expect("track trimesh")
+        rp::ColliderBuilder::trimesh(
+            g.vertices.iter().map(|v| to_rp(*v)).collect(),
+            g.triangles.clone(),
+        )
+        .expect("track trimesh")
     };
     world.add_static(trimesh(&asphalt).user_data(asphalt_id).friction(0.8));
     world.add_static(trimesh(&grass).user_data(grass_id).friction(0.6));
@@ -48,7 +54,10 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
         })
         .collect();
     world.add_static(
-        rp::ColliderBuilder::trimesh(far_vertices, track.far.triangles()).expect("far ground").user_data(grass_id).friction(0.6),
+        rp::ColliderBuilder::trimesh(far_vertices, track.far.triangles())
+            .expect("far ground")
+            .user_data(grass_id)
+            .friction(0.6),
     );
     // Barriers: one box per segment, 1 m thick behind the inner face, low friction so cars slide along.
     let thickness = 1.0;
@@ -97,7 +106,11 @@ impl LapState {
     pub fn new(distance: f32, length: f32) -> Self {
         // A car on the grid behind the line must first cross it.
         let next = if distance > length * 0.5 { 0 } else { 1 };
-        LapState { distance, next, completed: 0 }
+        LapState {
+            distance,
+            next,
+            completed: 0,
+        }
     }
 
     /// Advances with a new distance; returns true when a lap was completed.
@@ -119,7 +132,9 @@ impl LapState {
         if delta > 0.0 {
             match self.next {
                 0 if end >= length => self.next = 1,
-                1..=3 if old < checkpoint(self.next) && end >= checkpoint(self.next) => self.next += 1,
+                1..=3 if old < checkpoint(self.next) && end >= checkpoint(self.next) => {
+                    self.next += 1
+                }
                 4 if end >= length => {
                     self.next = 1;
                     self.completed += 1;
@@ -130,7 +145,9 @@ impl LapState {
         } else if delta < 0.0 {
             match self.next {
                 1 if end < 0.0 => self.next = 0,
-                2..=4 if old >= checkpoint(self.next - 1) && end < checkpoint(self.next - 1) => self.next -= 1,
+                2..=4 if old >= checkpoint(self.next - 1) && end < checkpoint(self.next - 1) => {
+                    self.next -= 1
+                }
                 _ => {}
             }
         }
@@ -139,7 +156,11 @@ impl LapState {
 
     /// m covered in the race, for ordering cars.
     pub fn race_distance(&self, length: f32) -> f32 {
-        let within = if self.next == 0 { self.distance - length } else { self.distance };
+        let within = if self.next == 0 {
+            self.distance - length
+        } else {
+            self.distance
+        };
         self.completed as f32 * length + within
     }
 }
@@ -192,8 +213,9 @@ impl Game {
         let mut world = track_world(&track, clock.step);
         let count = config.opponents + 1;
         // Two-wide staggered grid behind the line: 8 m between cars on one side, 4 m between rows.
-        let slots: Vec<(f32, f32)> =
-            (0..count).map(|k| (-(5.0 + 4.0 * k as f32), if k % 2 == 0 { -2.8 } else { 2.8 })).collect();
+        let slots: Vec<(f32, f32)> = (0..count)
+            .map(|k| (-(5.0 + 4.0 * k as f32), if k % 2 == 0 { -2.8 } else { 2.8 }))
+            .collect();
         let scenery = track.scenery(&slots);
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
@@ -226,7 +248,11 @@ impl Game {
                 car: vehicle,
                 driver: KeyboardDriver::new(),
                 ai,
-                color: if i == 0 { PLAYER_COLOR } else { AI_COLORS[(i - 1) % AI_COLORS.len()] },
+                color: if i == 0 {
+                    PLAYER_COLOR
+                } else {
+                    AI_COLORS[(i - 1) % AI_COLORS.len()]
+                },
                 slot,
                 previous: pose,
                 current: pose,
@@ -271,7 +297,11 @@ impl Game {
     /// Call once per rendered frame: runs the fixed steps the frame time holds
     /// (at most 0.25 s worth), then advances the visible wheels.
     pub fn update(&mut self, frame_time: f32, controls: Controls) {
-        let frame_time = if frame_time.is_finite() { frame_time.clamp(0.0, 0.25) } else { 0.0 };
+        let frame_time = if frame_time.is_finite() {
+            frame_time.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
         let steps = self.clock.advance(frame_time);
         for _ in 0..steps {
             self.step(controls);
@@ -377,7 +407,12 @@ impl Game {
             &others,
             r.car.settings().min_turn_radius(),
         );
-        Controls { accelerator: wish.throttle, brake: wish.brake, handbrake: 0.0, steer: wish.steer }
+        Controls {
+            accelerator: wish.throttle,
+            brake: wish.brake,
+            handbrake: 0.0,
+            steer: wish.steer,
+        }
     }
 
     fn others(&self, me: usize) -> Vec<Other> {
@@ -385,7 +420,10 @@ impl Game {
             .iter()
             .enumerate()
             .filter(|(j, _)| *j != me)
-            .map(|(_, o)| Other { position: o.current.position, velocity: from_rp(self.world.bodies[o.body].linvel()) })
+            .map(|(_, o)| Other {
+                position: o.current.position,
+                velocity: from_rp(self.world.bodies[o.body].linvel()),
+            })
             .collect()
     }
 
@@ -413,7 +451,14 @@ impl Game {
                 if let Some(ai) = &r.ai {
                     let velocity = from_rp(self.world.bodies[r.body].linvel());
                     let others = self.others(i);
-                    *wish = Some(ai.wish(&self.track, &r.location, r.current, velocity, &others, r.car.settings().min_turn_radius()));
+                    *wish = Some(ai.wish(
+                        &self.track,
+                        &r.location,
+                        r.current,
+                        velocity,
+                        &others,
+                        r.car.settings().min_turn_radius(),
+                    ));
                 }
             }
         }
@@ -421,9 +466,17 @@ impl Game {
         self.world.reset_forces(); // Rapier keeps forces until they are reset
         for (r, wish) in self.racers.iter_mut().zip(&wishes) {
             r.car.input = if held {
-                VehicleInput { brake: 1.0, ..Default::default() }
+                VehicleInput {
+                    brake: 1.0,
+                    ..Default::default()
+                }
             } else if let Some(w) = wish {
-                VehicleInput { throttle: w.throttle, brake: w.brake, steer: w.steer, ..Default::default() }
+                VehicleInput {
+                    throttle: w.throttle,
+                    brake: w.brake,
+                    steer: w.steer,
+                    ..Default::default()
+                }
             } else {
                 let c = DriverControls {
                     accelerator: finite(controls.accelerator).clamp(0.0, 1.0),
@@ -492,7 +545,10 @@ impl Game {
                         .fold(f32::MAX, f32::min);
                     (lane, clear)
                 })
-                .fold((0.0, f32::MIN), |best, c| if c.1 > best.1 { c } else { best })
+                .fold(
+                    (0.0, f32::MIN),
+                    |best, c| if c.1 > best.1 { c } else { best },
+                )
                 .0;
             self.recover_car(i, lane);
         }
@@ -503,12 +559,16 @@ impl Game {
         let key = |i: usize| -> (usize, f32) {
             match self.finish_order.iter().position(|&f| f == i) {
                 Some(p) => (p, 0.0),
-                None => (usize::MAX, -self.racers[i].lap.race_distance(self.track.length)),
+                None => (
+                    usize::MAX,
+                    -self.racers[i].lap.race_distance(self.track.length),
+                ),
             }
         };
         order.sort_by(|&a, &b| {
             let (ka, kb) = (key(a), key(b));
-            ka.0.cmp(&kb.0).then(ka.1.partial_cmp(&kb.1).unwrap_or(std::cmp::Ordering::Equal))
+            ka.0.cmp(&kb.0)
+                .then(ka.1.partial_cmp(&kb.1).unwrap_or(std::cmp::Ordering::Equal))
         });
         order
     }
@@ -555,7 +615,9 @@ impl Game {
         let mut off_track = false;
         for (axle, s) in car.axles.iter().zip(&car.settings().axles) {
             for w in [&axle.left, &axle.right] {
-                let centre = r.current.transform_point(w.local_mount - Vec3::UP * w.spring_length);
+                let centre = r
+                    .current
+                    .transform_point(w.local_mount - Vec3::UP * w.spring_length);
                 let loc = self.track.locate(centre, Some(r.location.index));
                 let kerb = self.track.kerb[loc.index][if loc.lateral < 0.0 { 0 } else { 1 }];
                 if loc.lateral.abs() > HALF_WIDTH + kerb.min(KERB_WIDTH) {
@@ -575,7 +637,11 @@ impl Game {
         let racing = self.phase != Phase::Countdown;
         Hud {
             phase: self.phase,
-            countdown: if self.phase == Phase::Countdown { self.countdown.max(0.0) } else { 0.0 },
+            countdown: if self.phase == Phase::Countdown {
+                self.countdown.max(0.0)
+            } else {
+                0.0
+            },
             speed_kmh: car.speed_kmh().abs(),
             rpm: car.rpm(),
             max_rpm: self.max_rpm,
@@ -585,7 +651,11 @@ impl Game {
             steer: car.report.steer,
             lap: (r.lap.completed + 1).min(self.laps),
             total_laps: self.laps,
-            lap_time: if racing && !r.finished { self.race_time - r.lap_start } else { r.last_lap.filter(|_| r.finished).unwrap_or(0.0) },
+            lap_time: if racing && !r.finished {
+                self.race_time - r.lap_start
+            } else {
+                r.last_lap.filter(|_| r.finished).unwrap_or(0.0)
+            },
             last_lap: r.last_lap,
             best_lap: r.best_lap,
             race_time: self.race_time,
@@ -595,7 +665,11 @@ impl Game {
             off_track,
             wrong_way,
             wheel_slip,
-            finished_position: self.finish_order.iter().position(|&f| f == 0).map(|p| p as u32 + 1),
+            finished_position: self
+                .finish_order
+                .iter()
+                .position(|&f| f == 0)
+                .map(|p| p as u32 + 1),
         }
     }
 

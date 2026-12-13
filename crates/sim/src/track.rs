@@ -103,7 +103,12 @@ impl FarGround {
         let fz = ((z - self.origin[1]) / self.cell).clamp(0.0, (self.nz - 1) as f32 - 1e-3);
         let (i, j) = (fx as usize, fz as usize);
         let (u, v) = (fx - i as f32, fz - j as f32);
-        let (h00, h10, h01, h11) = (self.h(i, j), self.h(i + 1, j), self.h(i, j + 1), self.h(i + 1, j + 1));
+        let (h00, h10, h01, h11) = (
+            self.h(i, j),
+            self.h(i + 1, j),
+            self.h(i, j + 1),
+            self.h(i + 1, j + 1),
+        );
         // Triangles (00, 10, 11) and (00, 11, 01).
         if u >= v {
             h00 + (h10 - h00) * u + (h11 - h10) * v
@@ -113,7 +118,11 @@ impl FarGround {
     }
 
     pub fn vertex(&self, i: usize, j: usize) -> [f32; 3] {
-        [self.origin[0] + i as f32 * self.cell, self.h(i, j), self.origin[1] + j as f32 * self.cell]
+        [
+            self.origin[0] + i as f32 * self.cell,
+            self.h(i, j),
+            self.origin[1] + j as f32 * self.cell,
+        ]
     }
 
     pub fn triangles(&self) -> Vec<[u32; 3]> {
@@ -145,7 +154,11 @@ fn parse_csv() -> Vec<P3> {
         if line.trim().is_empty() {
             continue;
         }
-        out.push([x / UNITS_PER_METRE, y / 16.0 / UNITS_PER_METRE, z / UNITS_PER_METRE]);
+        out.push([
+            x / UNITS_PER_METRE,
+            y / 16.0 / UNITS_PER_METRE,
+            z / UNITS_PER_METRE,
+        ]);
     }
     out
 }
@@ -187,7 +200,11 @@ fn catmull_rom(p0: P3, p1: P3, p2: P3, p3: P3, t: f64) -> P3 {
     let u = t1 + (t2 - t1) * t;
     let lerp = |a: P3, b: P3, ta: f64, tb: f64| -> P3 {
         let w = (u - ta) / (tb - ta);
-        [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w]
+        [
+            a[0] + (b[0] - a[0]) * w,
+            a[1] + (b[1] - a[1]) * w,
+            a[2] + (b[2] - a[2]) * w,
+        ]
     };
     let a1 = lerp(p0, p1, t0, t1);
     let a2 = lerp(p1, p2, t1, t2);
@@ -216,9 +233,15 @@ struct Grid {
 
 impl Grid {
     fn new(points: &[TrackPoint], cell: f32) -> Self {
-        let mut map: std::collections::BTreeMap<(i32, i32), Vec<usize>> = std::collections::BTreeMap::new();
+        let mut map: std::collections::BTreeMap<(i32, i32), Vec<usize>> =
+            std::collections::BTreeMap::new();
         for (i, p) in points.iter().enumerate() {
-            map.entry(((p.position.x / cell).floor() as i32, (p.position.z / cell).floor() as i32)).or_default().push(i);
+            map.entry((
+                (p.position.x / cell).floor() as i32,
+                (p.position.z / cell).floor() as i32,
+            ))
+            .or_default()
+            .push(i);
         }
         Grid { cell, map }
     }
@@ -226,7 +249,10 @@ impl Grid {
     /// Horizontal distance from (x, z) to the nearest point, searching up to `radius` (returns at most `radius`).
     fn nearest(&self, points: &[TrackPoint], x: f32, z: f32, radius: f32) -> f32 {
         let r = (radius / self.cell).ceil() as i32;
-        let (cx, cz) = ((x / self.cell).floor() as i32, (z / self.cell).floor() as i32);
+        let (cx, cz) = (
+            (x / self.cell).floor() as i32,
+            (z / self.cell).floor() as i32,
+        );
         let mut best = radius * radius;
         for gx in cx - r..=cx + r {
             for gz in cz - r..=cz + r {
@@ -284,7 +310,12 @@ impl Track {
         const SUB: usize = 16;
         let mut dense: Vec<P3> = Vec::with_capacity(n * SUB + 1);
         for i in 0..n {
-            let (p0, p1, p2, p3) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n], pts[(i + 2) % n]);
+            let (p0, p1, p2, p3) = (
+                pts[(i + n - 1) % n],
+                pts[i],
+                pts[(i + 1) % n],
+                pts[(i + 2) % n],
+            );
             for s in 0..SUB {
                 dense.push(catmull_rom(p0, p1, p2, p3, s as f64 / SUB as f64));
             }
@@ -293,7 +324,8 @@ impl Track {
         let mut cumulative = vec![0.0f64; dense.len()];
         for i in 1..dense.len() {
             let (a, b) = (dense[i - 1], dense[i]);
-            cumulative[i] = cumulative[i - 1] + ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+            cumulative[i] =
+                cumulative[i - 1] + ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
         }
         let length = *cumulative.last().unwrap();
         let count = (length / SPACING as f64).round() as usize;
@@ -307,7 +339,11 @@ impl Track {
             }
             let w = (d - cumulative[j]) / (cumulative[j + 1] - cumulative[j]).max(1e-9);
             let (a, b) = (dense[j], dense[j + 1]);
-            resampled.push([a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w]);
+            resampled.push([
+                a[0] + (b[0] - a[0]) * w,
+                a[1] + (b[1] - a[1]) * w,
+                a[2] + (b[2] - a[2]) * w,
+            ]);
         }
 
         // Frames and curvature.
@@ -326,10 +362,19 @@ impl Track {
             let slope = d.y / (2.0 * ds32);
             let forward = vec3(horizontal.x, slope, horizontal.z).normalize();
             let right = vec3(horizontal.z, 0.0, -horizontal.x);
-            points.push(TrackPoint { position: at(i), forward, right, distance: i as f32 * ds32, curvature: 0.0 });
+            points.push(TrackPoint {
+                position: at(i),
+                forward,
+                right,
+                distance: i as f32 * ds32,
+                curvature: 0.0,
+            });
         }
         let mut curvature: Vec<f32> = (0..count)
-            .map(|i| wrap_angle(headings[(i + 1) % count] - headings[(i + count - 1) % count]) / (2.0 * ds32))
+            .map(|i| {
+                wrap_angle(headings[(i + 1) % count] - headings[(i + count - 1) % count])
+                    / (2.0 * ds32)
+            })
             .collect();
         {
             let mut k: Vec<f64> = curvature.iter().map(|&c| c as f64).collect();
@@ -347,7 +392,13 @@ impl Track {
             kerb: vec![[0.0; 2]; count],
             verge: vec![[VERGE_MAX; 2]; count],
             barrier: vec![[None; 2]; count],
-            far: FarGround { origin: [0.0; 2], cell: 1.0, nx: 2, nz: 2, heights: vec![0.0; 4] },
+            far: FarGround {
+                origin: [0.0; 2],
+                cell: 1.0,
+                nx: 2,
+                nz: 2,
+                heights: vec![0.0; 4],
+            },
         };
         track.build_kerbs();
         track.build_verges();
@@ -366,9 +417,14 @@ impl Track {
     fn build_kerbs(&mut self) {
         let n = self.count();
         let reach = (10.0 / self.spacing).round() as isize;
-        let corner: Vec<bool> = self.points.iter().map(|p| p.curvature.abs() > KERB_CURVATURE).collect();
+        let corner: Vec<bool> = self
+            .points
+            .iter()
+            .map(|p| p.curvature.abs() > KERB_CURVATURE)
+            .collect();
         for i in 0..n {
-            let on = (-reach..=reach).any(|o| corner[(i as isize + o).rem_euclid(n as isize) as usize]);
+            let on =
+                (-reach..=reach).any(|o| corner[(i as isize + o).rem_euclid(n as isize) as usize]);
             if on {
                 self.kerb[i] = [KERB_WIDTH; 2];
             }
@@ -396,7 +452,11 @@ impl Track {
                     good = o;
                     o += 0.5;
                 }
-                allowed[i][s] = if o > VERGE_MAX { VERGE_MAX } else { (good - 0.5).max(HALF_WIDTH) };
+                allowed[i][s] = if o > VERGE_MAX {
+                    VERGE_MAX
+                } else {
+                    (good - 0.5).max(HALF_WIDTH)
+                };
             }
         }
         // Smooth without ever exceeding the allowed offset: a running minimum, then a mean.
@@ -411,11 +471,17 @@ impl Track {
                 })
                 .collect();
             for i in 0..n {
-                let sum: f32 = (-window_mean..=window_mean).map(|o| mins[(i as isize + o).rem_euclid(n as isize) as usize]).sum();
+                let sum: f32 = (-window_mean..=window_mean)
+                    .map(|o| mins[(i as isize + o).rem_euclid(n as isize) as usize])
+                    .sum();
                 let verge = sum / (2 * window_mean + 1) as f32;
                 self.verge[i][s] = verge.max(HALF_WIDTH + self.kerb[i][s] + 0.5);
                 let barrier = BARRIER_OFFSET.min(verge - 1.5);
-                self.barrier[i][s] = if barrier >= HALF_WIDTH + 3.0 { Some(barrier) } else { None };
+                self.barrier[i][s] = if barrier >= HALF_WIDTH + 3.0 {
+                    Some(barrier)
+                } else {
+                    None
+                };
             }
         }
     }
@@ -442,7 +508,10 @@ impl Track {
                 let (x, z) = (origin[0] + i as f32 * cell, origin[1] + j as f32 * cell);
                 // Lowest road within the radius, so the far ground never pokes through the road.
                 let r = (radius / grid.cell).ceil() as i32;
-                let (cx, cz) = ((x / grid.cell).floor() as i32, (z / grid.cell).floor() as i32);
+                let (cx, cz) = (
+                    (x / grid.cell).floor() as i32,
+                    (z / grid.cell).floor() as i32,
+                );
                 let mut lowest = f32::MAX;
                 for gx in cx - r..=cx + r {
                     for gz in cz - r..=cz + r {
@@ -470,7 +539,13 @@ impl Track {
                 heights.push(lowest - FAR_GROUND_DROP);
             }
         }
-        self.far = FarGround { origin, cell, nx, nz, heights };
+        self.far = FarGround {
+            origin,
+            cell,
+            nx,
+            nz,
+            heights,
+        };
     }
 
     /// The centreline at a distance (wrapped), interpolated.
@@ -547,7 +622,10 @@ impl Track {
 
     /// Horizontal distance from a point to the centreline polyline (brute force).
     pub fn distance_to_centreline(&self, position: Vec3) -> f32 {
-        (0..self.count()).map(|j| self.project(j, position.x, position.z).0).fold(f32::MAX, f32::min).sqrt()
+        (0..self.count())
+            .map(|j| self.project(j, position.x, position.z).0)
+            .fold(f32::MAX, f32::min)
+            .sqrt()
     }
 
     /// Cross-section offsets at a point for one side: road edge, kerb edge,
@@ -632,7 +710,8 @@ impl Track {
             for i in 0..n {
                 let j = (i + 1) % n;
                 if let (Some(a), Some(b)) = (self.barrier_point(i, s), self.barrier_point(j, s)) {
-                    let outward = (self.points[i].right + self.points[j].right).normalize() * SIDES[s];
+                    let outward =
+                        (self.points[i].right + self.points[j].right).normalize() * SIDES[s];
                     out.push((a, b, outward));
                 }
             }
@@ -675,14 +754,19 @@ impl Track {
             }
             if i > 0 {
                 let b = (2 * i) as u32;
-                road.indices.extend_from_slice(&[b - 2, b - 1, b + 1, b - 2, b + 1, b]);
+                road.indices
+                    .extend_from_slice(&[b - 2, b - 1, b + 1, b - 2, b + 1, b]);
             }
         }
 
         // Grass verges, from the physics geometry.
         let (_, grass_geometry) = self.ground_geometry();
         let mut grass = MeshData {
-            positions: grass_geometry.vertices.iter().map(|v| [v.x, v.y, v.z]).collect(),
+            positions: grass_geometry
+                .vertices
+                .iter()
+                .map(|v| [v.x, v.y, v.z])
+                .collect(),
             normals: Vec::new(),
             colors: vec![GRASS; grass_geometry.vertices.len()],
             indices: grass_geometry.triangles.iter().flatten().copied().collect(),
@@ -699,7 +783,11 @@ impl Track {
                 if self.kerb[i][s] <= 0.0 && self.kerb[j][s] <= 0.0 {
                     continue;
                 }
-                let color = if (i / stripe).is_multiple_of(2) { RED } else { WHITE };
+                let color = if (i / stripe).is_multiple_of(2) {
+                    RED
+                } else {
+                    WHITE
+                };
                 let quad = [
                     self.surface_point(i, side * HALF_WIDTH, 0.0),
                     self.surface_point(i, side * (HALF_WIDTH + self.kerb[i][s]), 0.0),
@@ -733,17 +821,35 @@ impl Track {
             for col in 0..columns {
                 let color = if (row + col) % 2 == 0 { WHITE } else { BLACK };
                 let (d0, d1) = (-square + row as f32 * square, row as f32 * square);
-                let (l0, l1) = (-HALF_WIDTH + col as f32 * square, -HALF_WIDTH + (col + 1) as f32 * square);
-                push_quad(&mut lines, self.patch(d0, d1, l0, l1, lift + 0.005), [0.0, 1.0, 0.0], color);
+                let (l0, l1) = (
+                    -HALF_WIDTH + col as f32 * square,
+                    -HALF_WIDTH + (col + 1) as f32 * square,
+                );
+                push_quad(
+                    &mut lines,
+                    self.patch(d0, d1, l0, l1, lift + 0.005),
+                    [0.0, 1.0, 0.0],
+                    color,
+                );
             }
         }
         // Grid boxes: a bar in front of each slot and short lines at its sides.
         for &(d, lateral) in grid_slots {
             let front = d + 2.7;
-            push_quad(&mut lines, self.patch(front, front + 0.3, lateral - 1.3, lateral + 1.3, lift), [0.0, 1.0, 0.0], WHITE);
+            push_quad(
+                &mut lines,
+                self.patch(front, front + 0.3, lateral - 1.3, lateral + 1.3, lift),
+                [0.0, 1.0, 0.0],
+                WHITE,
+            );
             for side in [-1.0, 1.0] {
                 let x = lateral + side * 1.3;
-                push_quad(&mut lines, self.patch(front - 1.5, front + 0.3, x - 0.12, x + 0.12, lift), [0.0, 1.0, 0.0], WHITE);
+                push_quad(
+                    &mut lines,
+                    self.patch(front - 1.5, front + 0.3, x - 0.12, x + 0.12, lift),
+                    [0.0, 1.0, 0.0],
+                    WHITE,
+                );
             }
         }
 
@@ -757,27 +863,51 @@ impl Track {
             let side = SIDES[s];
             for i in 0..n {
                 let j = (i + 1) % n;
-                let (Some(bi), Some(bj)) = (self.barrier[i][s], self.barrier[j][s]) else { continue };
+                let (Some(bi), Some(bj)) = (self.barrier[i][s], self.barrier[j][s]) else {
+                    continue;
+                };
                 let (pi, pj) = (self.points[i], self.points[j]);
-                let at = |p: TrackPoint, o: f32, h: f32| p.position + p.right * (side * o) + vec3(0.0, h, 0.0);
+                let at = |p: TrackPoint, o: f32, h: f32| {
+                    p.position + p.right * (side * o) + vec3(0.0, h, 0.0)
+                };
                 let inward = pi.right * -side;
-                let face = if (i / (6.0 / self.spacing).round().max(1.0) as usize).is_multiple_of(2) { FACE } else { STRIPE };
+                let face = if (i / (6.0 / self.spacing).round().max(1.0) as usize).is_multiple_of(2)
+                {
+                    FACE
+                } else {
+                    STRIPE
+                };
                 let t = BARRIER_THICKNESS;
                 push_quad(
                     &mut barriers,
-                    [at(pi, bi, -0.3), at(pi, bi, BARRIER_HEIGHT), at(pj, bj, BARRIER_HEIGHT), at(pj, bj, -0.3)],
+                    [
+                        at(pi, bi, -0.3),
+                        at(pi, bi, BARRIER_HEIGHT),
+                        at(pj, bj, BARRIER_HEIGHT),
+                        at(pj, bj, -0.3),
+                    ],
                     [inward.x, 0.0, inward.z],
                     face,
                 );
                 push_quad(
                     &mut barriers,
-                    [at(pi, bi, BARRIER_HEIGHT), at(pi, bi + t, BARRIER_HEIGHT), at(pj, bj + t, BARRIER_HEIGHT), at(pj, bj, BARRIER_HEIGHT)],
+                    [
+                        at(pi, bi, BARRIER_HEIGHT),
+                        at(pi, bi + t, BARRIER_HEIGHT),
+                        at(pj, bj + t, BARRIER_HEIGHT),
+                        at(pj, bj, BARRIER_HEIGHT),
+                    ],
                     [0.0, 1.0, 0.0],
                     TOP,
                 );
                 push_quad(
                     &mut barriers,
-                    [at(pi, bi + t, BARRIER_HEIGHT), at(pi, bi + t, -0.6), at(pj, bj + t, -0.6), at(pj, bj + t, BARRIER_HEIGHT)],
+                    [
+                        at(pi, bi + t, BARRIER_HEIGHT),
+                        at(pi, bi + t, -0.6),
+                        at(pj, bj + t, -0.6),
+                        at(pj, bj + t, BARRIER_HEIGHT),
+                    ],
                     [-inward.x, 0.0, -inward.z],
                     BACK,
                 );
@@ -799,7 +929,12 @@ impl Track {
     /// The centreline at about 10 m spacing as (x, z), closed: the last point repeats the first.
     pub fn outline(&self) -> Vec<[f32; 2]> {
         let step = (10.0 / self.spacing).round().max(1.0) as usize;
-        let mut out: Vec<[f32; 2]> = self.points.iter().step_by(step).map(|p| [p.position.x, p.position.z]).collect();
+        let mut out: Vec<[f32; 2]> = self
+            .points
+            .iter()
+            .step_by(step)
+            .map(|p| [p.position.x, p.position.z])
+            .collect();
         out.push(out[0]);
         out
     }
@@ -835,14 +970,19 @@ fn push_quad(mesh: &mut MeshData, q: [Vec3; 4], normal: [f32; 3], color: [f32; 3
         mesh.normals.push(normal);
         mesh.colors.push(color);
     }
-    mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    mesh.indices
+        .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
 /// Smooth vertex normals from the faces, each face turned to point up.
 fn compute_up_normals(mesh: &mut MeshData) {
     let mut normals = vec![[0.0f32; 3]; mesh.positions.len()];
     for t in mesh.indices.chunks(3) {
-        let [a, b, c] = [mesh.positions[t[0] as usize], mesh.positions[t[1] as usize], mesh.positions[t[2] as usize]];
+        let [a, b, c] = [
+            mesh.positions[t[0] as usize],
+            mesh.positions[t[1] as usize],
+            mesh.positions[t[2] as usize],
+        ];
         let u = vec3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
         let v = vec3(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
         let mut n = u.cross(v);

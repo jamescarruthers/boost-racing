@@ -57,7 +57,9 @@ fn smooth_closed(values: &[f32], half_window: usize) -> Vec<f32> {
     let w = half_window as isize;
     (0..n)
         .map(|i| {
-            let sum: f32 = (-w..=w).map(|o| values[(i as isize + o).rem_euclid(n as isize) as usize]).sum();
+            let sum: f32 = (-w..=w)
+                .map(|o| values[(i as isize + o).rem_euclid(n as isize) as usize])
+                .sum();
             sum / (2 * w + 1) as f32
         })
         .collect()
@@ -71,7 +73,10 @@ impl Ai {
         // Racing line: towards the inside of each bend, wide on the way in and out.
         let wide = smooth_closed(&raw, (35.0 / ds) as usize);
         let line: Vec<f32> = wide.iter().map(|k| 4.2 * (k * 110.0).tanh()).collect();
-        let line: Vec<f32> = smooth_closed(&line, (20.0 / ds) as usize).iter().map(|l| (l + bias).clamp(-5.0, 5.0)).collect();
+        let line: Vec<f32> = smooth_closed(&line, (20.0 / ds) as usize)
+            .iter()
+            .map(|l| (l + bias).clamp(-5.0, 5.0))
+            .collect();
 
         // Speed: v = sqrt(a / |k|) on the curvature of the line, then a backward pass for braking.
         let local = smooth_closed(&raw, (8.0 / ds) as usize);
@@ -93,7 +98,12 @@ impl Ai {
                 }
             }
         }
-        Ai { pace, bias, line, speed }
+        Ai {
+            pace,
+            bias,
+            line,
+            speed,
+        }
     }
 
     fn line_at(&self, track: &Track, distance: f32) -> f32 {
@@ -152,12 +162,17 @@ impl Ai {
         let look = (10.0 + 0.75 * speed).clamp(12.0, 60.0);
         let target_d = location.distance + look;
         let p = track.sample(target_d);
-        let lateral = (self.line_at(track, target_d) + dodge).clamp(-(HALF_WIDTH - 1.6), HALF_WIDTH - 1.6);
+        let lateral =
+            (self.line_at(track, target_d) + dodge).clamp(-(HALF_WIDTH - 1.6), HALF_WIDTH - 1.6);
         let target = p.position + p.right * lateral;
         let local = pose.inverse_transform_point(target);
         let d2 = (local.x * local.x + local.z * local.z).max(1.0);
         let curvature = 2.0 * local.x / d2;
-        let steer = if v < -0.5 { 0.0 } else { (curvature * min_turn_radius).clamp(-1.0, 1.0) };
+        let steer = if v < -0.5 {
+            0.0
+        } else {
+            (curvature * min_turn_radius).clamp(-1.0, 1.0)
+        };
 
         // Speed: the lowest target over the next half second, so braking starts in time.
         let mut target_speed = self.speed_at(track, location.distance);
@@ -184,10 +199,18 @@ impl Ai {
         };
         // Sliding: ease off so the rear tyres find their grip again.
         let slide = Self::slide_angle(pose, velocity);
-        let throttle = if speed > 5.0 { throttle * (1.0 - (slide - 4.0) / 8.0).clamp(0.0, 1.0) } else { throttle };
+        let throttle = if speed > 5.0 {
+            throttle * (1.0 - (slide - 4.0) / 8.0).clamp(0.0, 1.0)
+        } else {
+            throttle
+        };
         // A slower driver is also a little gentler on the throttle.
         let throttle = throttle.min(0.5 + 0.5 * self.pace);
-        Wish { throttle, brake, steer }
+        Wish {
+            throttle,
+            brake,
+            steer,
+        }
     }
 
     /// Degrees between where the car points and where it goes.

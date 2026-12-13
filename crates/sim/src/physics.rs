@@ -55,7 +55,10 @@ pub struct RapierWorld {
 
 impl RapierWorld {
     pub fn new(dt: f32) -> Self {
-        let parameters = rp::IntegrationParameters { dt, ..Default::default() };
+        let parameters = rp::IntegrationParameters {
+            dt,
+            ..Default::default()
+        };
         RapierWorld {
             bodies: rp::RigidBodySet::new(),
             colliders: rp::ColliderSet::new(),
@@ -82,9 +85,14 @@ impl RapierWorld {
         self.surfaces.len() as u128 - 1
     }
 
-    pub fn add(&mut self, body: rp::RigidBodyBuilder, collider: rp::ColliderBuilder) -> rp::RigidBodyHandle {
+    pub fn add(
+        &mut self,
+        body: rp::RigidBodyBuilder,
+        collider: rp::ColliderBuilder,
+    ) -> rp::RigidBodyHandle {
         let handle = self.bodies.insert(body);
-        self.colliders.insert_with_parent(collider, handle, &mut self.bodies);
+        self.colliders
+            .insert_with_parent(collider, handle, &mut self.bodies);
         handle
     }
 
@@ -139,7 +147,12 @@ impl RapierWorld {
     }
 
     /// Nearest hit on fixed geometry along a ray (any direction), with the surface.
-    pub fn cast_fixed(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<(f32, Vec3, Surface)> {
+    pub fn cast_fixed(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        max_distance: f32,
+    ) -> Option<(f32, Vec3, Surface)> {
         let filter = rp::QueryFilter::only_fixed().exclude_sensors();
         let query = self.broad_phase.as_query_pipeline(
             self.narrow_phase.query_dispatcher(),
@@ -149,7 +162,11 @@ impl RapierWorld {
         );
         let ray = rp::Ray::new(to_rp(origin), to_rp(direction));
         let (handle, hit) = query.cast_ray_and_get_normal(&ray, max_distance, true)?;
-        let surface = self.surfaces.get(self.colliders[handle].user_data as usize).copied().unwrap_or_default();
+        let surface = self
+            .surfaces
+            .get(self.colliders[handle].user_data as usize)
+            .copied()
+            .unwrap_or_default();
         Some((hit.time_of_impact, from_rp(hit.normal), surface))
     }
 }
@@ -183,9 +200,17 @@ impl Physics for RapierWorld {
         self.bodies[rapier_handle(body)].add_force_at_point(to_rp(force), to_rp(world_point), true);
     }
 
-    fn raycast(&self, origin: Vec3, direction: Vec3, max_distance: Real, ignore: BodyHandle) -> Option<RayHit> {
+    fn raycast(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        max_distance: Real,
+        ignore: BodyHandle,
+    ) -> Option<RayHit> {
         // Wheels stand on fixed geometry only: never on their own body, nor on another car.
-        let filter = rp::QueryFilter::only_fixed().exclude_sensors().exclude_rigid_body(rapier_handle(ignore));
+        let filter = rp::QueryFilter::only_fixed()
+            .exclude_sensors()
+            .exclude_rigid_body(rapier_handle(ignore));
         let query = self.broad_phase.as_query_pipeline(
             self.narrow_phase.query_dispatcher(),
             &self.bodies,
@@ -200,7 +225,11 @@ impl Physics for RapierWorld {
             point: origin + direction * hit.time_of_impact,
             normal: from_rp(hit.normal),
             body: None, // all ground is fixed
-            surface: self.surfaces.get(collider.user_data as usize).copied().unwrap_or_default(),
+            surface: self
+                .surfaces
+                .get(collider.user_data as usize)
+                .copied()
+                .unwrap_or_default(),
         })
     }
 
