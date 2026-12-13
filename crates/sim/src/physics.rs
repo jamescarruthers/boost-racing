@@ -265,13 +265,13 @@ impl Physics for RapierWorld {
 
 impl RapierWorld {
     /// DEBUG-TMP: contacts on a body: (other is wall, deepest penetration, impulse vector on the body).
-    pub fn dbg_contacts(&self, body: rp::RigidBodyHandle) -> Vec<(bool, f32, Vec3)> {
+    pub fn dbg_contacts(&self, body: rp::RigidBodyHandle) -> Vec<(u32, f32, Vec3)> {
         let mut out = Vec::new();
         for &c in self.bodies[body].colliders() {
             for pair in self.narrow_phase.contact_pairs_with(c) {
                 let Some(rigid) = pair.rigid() else { continue };
                 let (other, sign) = if pair.collider1 == c { (pair.collider2, -1.0) } else { (pair.collider1, 1.0) };
-                let wall = self.colliders[other].collision_groups().memberships == WALL_GROUP;
+                let wall = other.into_raw_parts().0;
                 let mut depth = 0.0f32;
                 let mut impulse = Vec3::ZERO;
                 for m in rigid.solver_manifolds() {

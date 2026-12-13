@@ -38,11 +38,7 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
     let asphalt_id = world.surface_id(Surface::DRY_ASPHALT);
     let grass_id = world.surface_id(GRASS);
     let trimesh = |g: &crate::track::Geometry| {
-        rp::ColliderBuilder::trimesh(
-            g.vertices.iter().map(|v| to_rp(*v)).collect(),
-            g.triangles.clone(),
-        )
-        .expect("track trimesh")
+        ground_trimesh(g.vertices.iter().map(|v| to_rp(*v)).collect(), g.triangles.clone())
     };
     world.add_static(trimesh(&asphalt).user_data(asphalt_id).friction(0.8));
     world.add_static(trimesh(&grass).user_data(grass_id).friction(0.6));
@@ -54,8 +50,7 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
         })
         .collect();
     world.add_static(
-        rp::ColliderBuilder::trimesh(far_vertices, track.far.triangles())
-            .expect("far ground")
+        ground_trimesh(far_vertices, track.far.triangles())
             .user_data(grass_id)
             .friction(0.6),
     );
@@ -100,6 +95,22 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
     }
     world.step(); // fills the broad phase, so ray casts work before the first race step
     world
+}
+
+/// A ground collider from triangles: every triangle turned to face up, and
+/// Rapier's internal-edge fix on. Without the fix a box sliding fast across the
+/// flat mesh (a car on its side or roof) catches the edges between triangles and
+/// gets contact normals tilted up to ~30°, which turn its speed along the ground
+/// into a leap of 10 m or more.
+fn ground_trimesh(vertices: Vec<rp::Vector>, mut triangles: Vec<[u32; 3]>) -> rp::ColliderBuilder {
+    for t in &mut triangles {
+        let [a, b, c] = t.map(|k| vertices[k as usize]);
+        if (b - a).cross(c - a).y < 0.0 {
+            t.swap(1, 2);
+        }
+    }
+    rp::ColliderBuilder::trimesh_with_flags(vertices, triangles, rp::TriMeshFlags::FIX_INTERNAL_EDGES)
+        .expect("ground trimesh")
 }
 
 /// Height of the barrier collision walls above the road (the drawn barrier is 1 m).
