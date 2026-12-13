@@ -38,7 +38,10 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
     let asphalt_id = world.surface_id(Surface::DRY_ASPHALT);
     let grass_id = world.surface_id(GRASS);
     let trimesh = |g: &crate::track::Geometry| {
-        ground_trimesh(g.vertices.iter().map(|v| to_rp(*v)).collect(), g.triangles.clone())
+        ground_trimesh(
+            g.vertices.iter().map(|v| to_rp(*v)).collect(),
+            g.triangles.clone(),
+        )
     };
     world.add_static(trimesh(&asphalt).user_data(asphalt_id).friction(0.8));
     world.add_static(trimesh(&grass).user_data(grass_id).friction(0.6));
@@ -54,11 +57,58 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
             .user_data(grass_id)
             .friction(0.6),
     );
-    // Barriers: one box per segment, much taller and thicker than the drawn 1 m wall so no
-    // car can roll, climb or tunnel past it, overlapping its neighbours so corners have no
-    // gaps. Low friction so cars slide along. Wheel rays ignore walls (see `physics`).
+    // Barriers. The face a car touches is one smooth mesh per side (Rapier's internal-edge
+    // fix on), from 1 m below the road to 8 m above it, far taller than the drawn 1 m wall.
+    // Separate boxes as the face made every joint a small step that a car sliding along
+    // caught on, which stopped it dead and threw it up. Behind the face, recessed so a car
+    // only meets them if it pushes into the face, thick boxes stop anything getting through.
+    // Low friction so cars slide along. Wheel rays ignore walls (see `physics`).
+    let wall = |collider: rp::ColliderBuilder| {
+        collider
+            .collision_groups(wall_groups())
+            .user_data(asphalt_id)
+            .friction(0.05)
+            .friction_combine_rule(rp::CoefficientCombineRule::Min)
+            .restitution(0.0)
+            .restitution_combine_rule(rp::CoefficientCombineRule::Min)
+    };
     let n = track.count();
     for (side, sign) in SIDES.iter().enumerate() {
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        let mut ids: Vec<Option<[u32; 2]>> = Vec::with_capacity(n);
+        for i in 0..n {
+            ids.push(track.barrier_point(i, side).map(|p| {
+                vertices.push(rp::Vector::new(p.x, p.y - WALL_BELOW, p.z));
+                vertices.push(rp::Vector::new(p.x, p.y + WALL_HEIGHT, p.z));
+                [vertices.len() as u32 - 2, vertices.len() as u32 - 1]
+            }));
+        }
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (Some([a_low, a_high]), Some([b_low, b_high])) = (ids[i], ids[j]) else {
+                continue;
+            };
+            // Facing the road: the side of the face the cars are on.
+            let towards_road = to_rp(track.points[i].right * -*sign);
+            for mut t in [[a_low, b_low, b_high], [a_low, b_high, a_high]] {
+                let [p, q, r] = t.map(|k| vertices[k as usize]);
+                if (q - p).cross(r - p).dot(towards_road) < 0.0 {
+                    t.swap(1, 2);
+                }
+                triangles.push(t);
+            }
+        }
+        if !triangles.is_empty() {
+            world.add_static(wall(
+                rp::ColliderBuilder::trimesh_with_flags(
+                    vertices,
+                    triangles,
+                    rp::TriMeshFlags::FIX_INTERNAL_EDGES,
+                )
+                .expect("barrier face"),
+            ));
+        }
         for i in 0..n {
             let j = (i + 1) % n;
             let (Some(a), Some(b)) = (track.barrier_point(i, side), track.barrier_point(j, side))
@@ -71,26 +121,20 @@ pub fn track_world(track: &Track, dt: f32) -> RapierWorld {
             if length < 0.05 {
                 continue;
             }
-            let thickness = wall_thickness(track, side, i, a, b, outward);
+            let thickness = wall_thickness(track, side, i, a, b, outward) - WALL_RECESS;
             let low = a.y.min(b.y) - WALL_BELOW;
             let high = a.y.max(b.y) + WALL_HEIGHT;
-            let mid = (a + b) * 0.5 + outward * (thickness * 0.5);
+            let mid = (a + b) * 0.5 + outward * (WALL_RECESS + thickness * 0.5);
             let yaw = along.x.atan2(along.z);
-            world.add_static(
+            world.add_static(wall(
                 rp::ColliderBuilder::cuboid(
                     thickness * 0.5,
                     (high - low) * 0.5,
                     length * 0.5 + WALL_OVERLAP,
                 )
                 .translation(rp::Vector::new(mid.x, (high + low) * 0.5, mid.z))
-                .rotation(rp::Vector::new(0.0, yaw, 0.0))
-                .collision_groups(wall_groups())
-                .user_data(asphalt_id)
-                .friction(0.05)
-                .friction_combine_rule(rp::CoefficientCombineRule::Min)
-                .restitution(0.0)
-                .restitution_combine_rule(rp::CoefficientCombineRule::Min),
-            );
+                .rotation(rp::Vector::new(0.0, yaw, 0.0)),
+            ));
         }
     }
     world.step(); // fills the broad phase, so ray casts work before the first race step
@@ -109,8 +153,12 @@ fn ground_trimesh(vertices: Vec<rp::Vector>, mut triangles: Vec<[u32; 3]>) -> rp
             t.swap(1, 2);
         }
     }
-    rp::ColliderBuilder::trimesh_with_flags(vertices, triangles, rp::TriMeshFlags::FIX_INTERNAL_EDGES)
-        .expect("ground trimesh")
+    rp::ColliderBuilder::trimesh_with_flags(
+        vertices,
+        triangles,
+        rp::TriMeshFlags::FIX_INTERNAL_EDGES,
+    )
+    .expect("ground trimesh")
 }
 
 /// Height of the barrier collision walls above the road (the drawn barrier is 1 m).
@@ -119,6 +167,8 @@ pub const WALL_HEIGHT: f32 = 8.0;
 const WALL_BELOW: f32 = 1.0;
 /// Thickness of a barrier collision wall behind its face, where there is room.
 pub const WALL_THICKNESS: f32 = 3.0;
+/// How far behind the barrier face the solid wall boxes start.
+const WALL_RECESS: f32 = 0.3;
 /// Each wall box reaches this far past each end of its segment.
 const WALL_OVERLAP: f32 = 0.5;
 
@@ -476,6 +526,7 @@ impl Game {
             &r.location,
             r.current,
             velocity,
+            self.world.bodies[r.body].angvel().y,
             &others,
             r.car.settings().min_turn_radius(),
         );
@@ -528,6 +579,7 @@ impl Game {
                         &r.location,
                         r.current,
                         velocity,
+                        self.world.bodies[r.body].angvel().y,
                         &others,
                         r.car.settings().min_turn_radius(),
                     ));
@@ -593,8 +645,11 @@ impl Game {
                 continue;
             }
             if r.ai.is_some() && !held {
-                let up = pose.rotation.rotate(Vec3::UP).y;
-                r.flipped = if up < 0.3 { r.flipped + dt } else { 0.0 };
+                r.flipped = if upside_down(pose) {
+                    r.flipped + dt
+                } else {
+                    0.0
+                };
                 r.stuck = if speed < 1.0 { r.stuck + dt } else { 0.0 };
                 if r.flipped > 2.0 || r.stuck > 4.0 {
                     to_recover.push(i);
@@ -803,6 +858,26 @@ impl Game {
     pub fn set_car_velocity(&mut self, car: usize, velocity: Vec3) {
         self.world.bodies[self.racers[car].body].set_linvel(to_rp(velocity), true);
     }
+
+    /// Whether the game counts a car as on its side or roof (the test an AI car's
+    /// automatic recovery uses, after 2 s of it).
+    pub fn upside_down(&self, car: usize) -> bool {
+        upside_down(self.world.pose(self.racers[car].body))
+    }
+
+    /// A car's mechanical energy, J: kinetic (moving and turning) plus potential
+    /// (height of its centre of mass above y = 0). The suspension's springs are not included.
+    pub fn car_energy(&self, car: usize) -> f32 {
+        let body = &self.world.bodies[self.racers[car].body];
+        body.kinetic_energy() + body.mass() * crate::physics::GRAVITY * body.center_of_mass().y
+    }
+}
+
+/// The body's up points less than this far up (its y): on its side or roof.
+const UPSIDE_DOWN_UP: f32 = 0.3;
+
+fn upside_down(pose: Pose) -> bool {
+    pose.rotation.rotate(Vec3::UP).y < UPSIDE_DOWN_UP
 }
 
 fn finite(v: f32) -> f32 {
