@@ -123,7 +123,9 @@ fn ground_lies_under_every_centreline_point() {
     // exactly on a shared triangle edge can slip between the two triangles).
     let mut probes = Vec::new();
     for p in &track.points {
-        probes.push((p.position, p.right, 0.0));
+        // 1 cm past the sample: the sample itself lies exactly on a triangle edge.
+        let at = track.sample(p.distance + 0.01);
+        probes.push((at.position, at.right, 0.0));
         let d = p.distance + track.spacing * 0.5;
         let mid = track.sample(d);
         let [left, right] = track.half_width_at(d);
