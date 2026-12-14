@@ -7,11 +7,11 @@ use pe_car_controller::prelude::{Pose, Vec3};
 /// m/s², gravity used for the speed profile.
 const G: f32 = 9.81;
 /// Lateral grip the profile plans with at pace 1 (the tyres peak at about 1.16).
-const LATERAL_GRIP: f32 = 0.88;
+const LATERAL_GRIP: f32 = 1.0;
 /// Braking the profile plans with at pace 1, in g.
 const BRAKING_GRIP: f32 = 0.8;
-/// Speed (m/s) at which the AI doubles its steering for the same path curvature.
-const UNDERSTEER_SPEED: f32 = 45.0;
+/// Extra steer per unit of missing yaw rate (as a share of the kinematic steer for it).
+const YAW_GAIN: f32 = 1.5;
 /// m/s, highest planned speed.
 const TOP_SPEED: f32 = 95.0;
 
@@ -122,13 +122,16 @@ impl Ai {
         self.speed[i]
     }
 
-    /// The driver's wishes. `forward_speed` is m/s along the car, `min_turn_radius` the car's tightest radius.
+    /// The driver's wishes. `velocity` m/s (world), `yaw_rate` rad/s (+ turning
+    /// right), `min_turn_radius` the car's tightest radius.
+    #[allow(clippy::too_many_arguments)]
     pub fn wish(
         &self,
         track: &Track,
         location: &Location,
         pose: Pose,
         velocity: Vec3,
+        yaw_rate: f32,
         others: &[Other],
         min_turn_radius: f32,
     ) -> Wish {
@@ -175,10 +178,12 @@ impl Ai {
         let steer = if v < -0.5 {
             0.0
         } else {
-            // The tyres slip more as the speed rises, so the car turns less than the
-            // wheels point: steer a little more at speed (an understeer allowance).
-            let understeer = 1.0 + (v / UNDERSTEER_SPEED).powi(2);
-            (curvature * min_turn_radius * understeer).clamp(-1.0, 1.0)
+            // The path's curvature as steer, plus a correction on the yaw rate:
+            // the tyres need slip to turn, so the car yaws less than its wheels
+            // point, the more so at speed. Steer on until it yaws as fast as asked.
+            let missing_yaw = curvature * speed - yaw_rate;
+            let correction = YAW_GAIN * missing_yaw * min_turn_radius / speed.max(5.0);
+            (curvature * min_turn_radius + correction).clamp(-1.0, 1.0)
         };
 
         // Speed: the lowest target over the next half second, so braking starts in time.

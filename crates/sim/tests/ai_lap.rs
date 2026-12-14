@@ -37,6 +37,7 @@ fn drive(track: &Track, pace: f32) -> (f32, f32, f32) {
             &location,
             current,
             velocity,
+            world.bodies[body].angvel().y,
             &[],
             vehicle.settings().min_turn_radius(),
         );

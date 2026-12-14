@@ -4,7 +4,7 @@
 //! the ground under the middle of the car, front is +z. Everything marked
 //! "estimate" is a guess, not a published figure.
 
-use crate::physics::{from_rp, handle_of, to_rp, RapierWorld, GRAVITY};
+use crate::physics::{handle_of, to_rp, RapierWorld, GRAVITY};
 use pe_car_controller::curve::{key, key_slope, Curve};
 use pe_car_controller::prelude::*;
 use rapier3d::prelude as rp;
@@ -22,10 +22,14 @@ pub const COM_HEIGHT: f32 = 0.45;
 /// m, suspension travel (estimate: a low, stiff road racer).
 pub const TRAVEL: f32 = 0.22;
 
-/// Half extents and centre of the chassis collider: roughly the body, raised
-/// off the ground so that only the wheels' rays carry the car.
-pub const BODY_HALF: Vec3 = vec3(0.98, 0.42, 2.12);
-pub const BODY_CENTER: Vec3 = vec3(0.0, 0.68, 0.0);
+/// Half extents and centre of the chassis collider: the body's footprint as a
+/// slab 0.23..0.67 m off the ground (only the wheels' rays carry the car),
+/// centred on the height of the centre of mass. A wall or another car then
+/// pushes level with the centre of mass, as a real car's crash structure does.
+/// A full-height box (0.26..1.10 m) took a frontal hit above the centre of mass,
+/// pitched the nose into the ground and threw the car up.
+pub const BODY_HALF: Vec3 = vec3(0.98, 0.22, 2.12);
+pub const BODY_CENTER: Vec3 = vec3(0.0, 0.45, 0.0);
 
 /// The F40's engine: 2.9 l twin-turbo V8, 352 kW at 7000 rpm, 577 N·m at 4000 rpm.
 /// Curve shape and the rev range are estimates fitted to those two figures.
@@ -88,12 +92,16 @@ pub fn settings() -> VehicleSettings {
     let shares = [FRONT_WEIGHT, 1.0 - FRONT_WEIGHT];
     let radii = [WHEEL_RADIUS_FRONT, WHEEL_RADIUS_REAR];
     let positions = [FRONT_AXLE_Z, REAR_AXLE_Z];
-    let anti_roll = [14_000.0, 9_000.0]; // estimates
-                                         // The F40 runs far wider tyres at the rear (335 mm against 245 mm): more
-                                         // grip at the back keeps the mid-engined car stable under power (estimate).
+    // Balance (measured with tests/car.rs `handling_survey`): near neutral with mild
+    // understeer, the front tyres reaching their peak just before the rear. Roll
+    // stiffness split about evenly between the bars (estimates). The rear tyre is a
+    // little grippier than the front, as the F40's much wider rear tyres are
+    // (335 mm against 245 mm), but no more: at 1.24 the front saturated with the
+    // rear at only 85 % and the car pushed wide everywhere.
+    let anti_roll = [12_000.0, 11_000.0];
     let tires = [
-        TireSettings::ultra_high_performance(),
-        TireSettings::with_peak_grip(1.24, 0.012),
+        TireSettings::ultra_high_performance(), // peak 1.16
+        TireSettings::with_peak_grip(1.20, 0.012),
     ];
     for (i, axle) in s.axles.iter_mut().enumerate() {
         axle.position = positions[i];
@@ -110,7 +118,9 @@ pub fn settings() -> VehicleSettings {
     }
     s.axles[0].drive_share = 0.0;
     s.axles[1].drive_share = 1.0;
-    s.axles[1].limited_slip = 0.5;
+    // A light limited slip: 0.5 locked the rear axle enough to push the nose wide
+    // in steady turns; power oversteer is the traction assist's job (estimate).
+    s.axles[1].limited_slip = 0.3;
     s.axles[0].brake_share = 1.0;
     s.axles[1].brake_share = 0.65;
     s
@@ -120,10 +130,26 @@ pub fn new_drive() -> Box<dyn VehicleDrive> {
     Box::new(CombustionDrive::new(engine(), gearbox()))
 }
 
+/// The driving assists of every car: all on (a keyboard game), the steering
+/// assist at 0.97. At full strength its steer limit (`SteerLimit` in
+/// pe-car-controller: at most 1.2 × the steer that matches the tyres' grip on a
+/// kinematic path, less as the rear slips) held the car to 0.95 g at 220 km/h
+/// with the full steer key, against the 1.13 g the tyres hold: the front never
+/// reached its peak slip, which reads as understeer. At 0.97, 3 % of the key
+/// passes the limit: the front reaches its peak (1.08–1.10 g, 97–99 % of the
+/// limit, at 60–220 km/h) and a held or tapped key at speed stays stable
+/// (body slip under 5°). At 0.90 the car slid away at 200 km/h. Measured with
+/// tests/car.rs `handling_survey`.
+pub const ASSISTS: AssistSettings = AssistSettings {
+    steering: 0.97,
+    ..AssistSettings::FULL
+};
+
 /// Adds a car body to the world at a pose and returns it with its controller.
 pub fn spawn(world: &mut RapierWorld, pose: Pose) -> (rp::RigidBodyHandle, Vehicle) {
     let settings = settings();
-    let h = BODY_HALF;
+    // Inertia of the whole body, not just the collider slab.
+    let h = vec3(0.98, 0.42, 2.12);
     let k = settings.mass / 3.0;
     let inertia = rp::Vector::new(
         k * (h.y * h.y + h.z * h.z),
@@ -141,53 +167,16 @@ pub fn spawn(world: &mut RapierWorld, pose: Pose) -> (rp::RigidBodyHandle, Vehic
             ))
             .can_sleep(false)
             .ccd_enabled(true),
-        rp::ColliderBuilder::cuboid(h.x, h.y, h.z)
+        rp::ColliderBuilder::cuboid(BODY_HALF.x, BODY_HALF.y, BODY_HALF.z)
             .translation(to_rp(BODY_CENTER))
             .density(0.0)
             .friction(0.2)
             .restitution(0.05),
     );
     let mut car = Vehicle::new(handle_of(body), settings, Some(new_drive()));
-    car.assists = AssistSettings::FULL;
+    car.assists = AssistSettings {
+        steering: 0.97,
+        ..AssistSettings::FULL
+    };
     (body, car)
-}
-
-/// Fastest roll and pitch rate (rad/s) a car body may have. Ordinary driving stays
-/// well under 1 rad/s; a hard hit on a wall or another car can give much more.
-pub const MAX_TIP_RATE: f32 = 1.5;
-/// Tilt from upright (rad) beyond which the car is eased back upright.
-pub const MAX_TILT: f32 = 0.3;
-/// Fastest upward speed (m/s) a car body may have. No bump on this flat track
-/// needs more; it stops a hit from launching a car into the air.
-pub const MAX_RISE_SPEED: f32 = 3.0;
-
-/// The arcade stabiliser, applied after each physics step: limits the roll and
-/// pitch rate and the upward speed of a car body, and eases it back upright
-/// past [`MAX_TILT`], so that no collision can flip a car or throw it over a
-/// barrier. Yaw (spins) is left alone. Ordinary driving never reaches the limits.
-pub fn stabilise(world: &mut RapierWorld, body: rp::RigidBodyHandle) {
-    let b = &mut world.bodies[body];
-    let up = crate::physics::quat_from_rp(b.rotation()).rotate(Vec3::UP);
-    let w = from_rp(b.angvel());
-    let yaw = up * w.dot(up);
-    let mut tip = w - yaw;
-    let tilt = up.y.clamp(-1.0, 1.0).acos();
-    if tilt > MAX_TILT {
-        // Turning about this axis brings the car's up towards the world's up.
-        let axis = up.cross(Vec3::UP);
-        if axis.length() > 1e-4 {
-            let axis = axis.normalize();
-            let along = tip.dot(axis);
-            let righting = ((tilt - MAX_TILT) * 4.0).min(MAX_TIP_RATE);
-            tip += axis * (righting - along).max(0.0);
-        }
-    }
-    let rate = tip.length();
-    if rate > MAX_TIP_RATE {
-        tip = tip * (MAX_TIP_RATE / rate);
-    }
-    let mut v = from_rp(b.linvel());
-    v.y = v.y.min(MAX_RISE_SPEED);
-    b.set_angvel(to_rp(yaw + tip), true);
-    b.set_linvel(to_rp(v), true);
 }

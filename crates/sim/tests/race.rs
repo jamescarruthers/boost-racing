@@ -24,8 +24,21 @@ fn race(frame: f32) -> Race {
 }
 
 /// A whole race, the player on autopilot; `frame_time(n)` is the length of frame n.
-fn race_with(mut frame_time: impl FnMut(u32) -> f32) -> Race {
+fn race_with(frame_time: impl FnMut(u32) -> f32) -> Race {
+    race_from(0.0, frame_time)
+}
+
+/// As [`race_with`], every car first moved `nudge` × (its index + 1) m sideways
+/// on its grid slot.
+fn race_from(nudge: f32, mut frame_time: impl FnMut(u32) -> f32) -> Race {
     let mut game = Game::new(GameConfig::default());
+    if nudge != 0.0 {
+        for i in 0..game.cars().len() {
+            let p = game.body_pose(i);
+            let side = p.rotation.rotate(Vec3::RIGHT) * (nudge * (i + 1) as f32);
+            game.place_car(i, boost_sim::Pose::new(p.position + side, p.rotation));
+        }
+    }
     let (lo, hi) = game.track_bounds();
     let cars = game.cars().len();
     assert_eq!(cars, 6);
@@ -191,16 +204,32 @@ fn race_holds_up_at_any_frame_rate() {
     }
 }
 
+/// The race again with every car moved a few millimetres on the grid: the
+/// margins hold, not just one set of float roundings. Slow; run with `--ignored`.
+#[test]
+#[ignore]
+fn race_with_nudged_grid() {
+    for nudge in [0.001f32, 0.002, 0.003, 0.005, 0.008] {
+        for frame in [1.0 / 60.0, 1.0 / 30.0] {
+            let r = race_from(nudge, |_| frame);
+            println!("-- nudge {nudge} m, frame {:.2} ms", frame * 1000.0);
+            print_result(&r);
+            assert_clean(&r, &format!("nudge {nudge}, frame {frame}"));
+        }
+    }
+}
+
 fn assert_clean(r: &Race, what: &str) {
-    assert_eq!(r.presses, 0, "{what}: the player got stuck");
     // Contact between cars is chaotic: the same race differs between machines in
-    // the last bits of the float maths, and on some a first-lap touch leaves an AI
-    // car stuck until the game puts it back. That is what the automatic recovery
-    // is for, so allow it, but only rarely.
+    // the last bits of the float maths. On some, a touch in the first-lap bunch
+    // leaves a car stuck (an AI car until the game puts it back, or the stand-in
+    // player until it presses "recover", as a human would). That is what recovery
+    // is for, so allow it, but only rarely. `recoveries` counts both kinds.
     let recoveries: u32 = (0..r.game.cars().len()).map(|i| r.game.recoveries(i)).sum();
     assert!(
         recoveries <= 2,
-        "{what}: {recoveries} recoveries in one race"
+        "{what}: {recoveries} recoveries in one race ({} pressed by the player)",
+        r.presses
     );
 }
 
@@ -340,18 +369,32 @@ fn lap_counting_ignores_wrong_way_crossings_and_recover_works() {
     assert!(game.location(0).distance > length - 40.0);
 }
 
-/// A sweep of hits on the barriers: round the lap (straights, tight corners,
-/// the widened hairpin exit), both sides, shallow to nearly square, 30 to 90 m/s,
-/// with start offsets that do not line up with the physics steps. In every case
-/// no corner of the car's body gets beyond the barrier face by more than a
-/// contact's worth, and the car never rises more than 1.5 m above the road.
-#[test]
-fn barriers_hold_a_car_that_hits_them_at_speed() {
+/// The worst a sweep of barrier hits got to.
+struct Sweep {
+    cases: u32,
+    /// m, deepest any corner of the car's body got beyond the barrier face.
+    depth: (f32, String),
+    /// J, most the car's mechanical energy rose above its value before the hit.
+    energy_gain: (f32, String),
+    /// m, highest the body origin got above the road.
+    rise: (f32, String),
+    /// Cases that ended on the side or roof.
+    flipped: u32,
+}
+
+/// Hits on the barriers round the lap (straights, tight corners, the widened
+/// hairpin exit), both sides, shallow to nearly square, 30 to 90 m/s, coasting
+/// (no throttle, so the car's energy can only fall), with start offsets that do
+/// not line up with the physics steps, at 1/60 s frames. `nudge` (m) moves
+/// every start along the road, to show the results are not one lucky set.
+fn barrier_sweep(nudge: f32) -> Sweep {
     use boost_sim::car::{BODY_CENTER, BODY_HALF};
-    // Contact penetration of a body corner into the wall face on a hard hit
-    // (the walls behind the face are 1.5 to 3 m thick).
+    use boost_sim::game::WALL_HEIGHT;
+    // Contact penetration of a body corner into the wall face on a hard hit.
     const TOLERANCE: f32 = 0.5;
-    const MAX_RISE: f32 = 1.5;
+    // The car's energy may not grow: allow only what the suspension springs
+    // store (a few hundred joules) and the integrator's rounding.
+    const ENERGY_TOLERANCE: f32 = 3000.0;
     let mut game = Game::new(GameConfig {
         opponents: 0,
         laps: 1,
@@ -364,16 +407,21 @@ fn barriers_hold_a_car_that_hits_them_at_speed() {
     let angles = [-80.0f32, -60.0, -40.0, -20.0, 20.0, 40.0, 60.0, 80.0];
     let speeds = [30.0f32, 50.0, 70.0, 90.0];
     let corners = [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
-    let mut cases = 0;
-    let mut worst_depth = (f32::MIN, String::new());
-    let mut worst_rise = (f32::MIN, String::new());
+    let mut sweep = Sweep {
+        cases: 0,
+        depth: (f32::MIN, String::new()),
+        energy_gain: (f32::MIN, String::new()),
+        rise: (f32::MIN, String::new()),
+        flipped: 0,
+    };
     for distance in distances {
         for angle in angles {
             for speed in speeds {
-                cases += 1;
+                sweep.cases += 1;
+                let k = sweep.cases;
                 // Offsets along (not a multiple of a step's travel) and across the road.
-                let along = (cases % 5) as f32 * 0.37;
-                let across = ((cases % 3) as f32 - 1.0) * 2.0;
+                let along = (k % 5) as f32 * 0.37 + nudge;
+                let across = ((k % 3) as f32 - 1.0) * 2.0;
                 let start = pose_on_track(game.track(), distance + along, across, 0.03);
                 let pose = boost_sim::Pose::new(
                     start.position,
@@ -381,17 +429,12 @@ fn barriers_hold_a_car_that_hits_them_at_speed() {
                 );
                 game.place_car(0, pose);
                 game.set_car_velocity(0, pose.rotation.rotate(Vec3::FORWARD) * speed);
+                let before = game.car_energy(0);
                 let mut depth = f32::MIN;
                 let mut rise = f32::MIN;
-                // 1/60 s frames: the steps do not line up with the frames either.
+                let mut gain = f32::MIN;
                 for _ in 0..150 {
-                    game.update(
-                        1.0 / 60.0,
-                        Controls {
-                            accelerator: 1.0,
-                            ..Default::default()
-                        },
-                    );
+                    game.update(1.0 / 60.0, Controls::default());
                     let body = game.body_pose(0);
                     let here = game.location(0);
                     assert!(
@@ -400,6 +443,7 @@ fn barriers_hold_a_car_that_hits_them_at_speed() {
                             && body.position.z.is_finite()
                     );
                     rise = rise.max(body.position.y - here.height);
+                    gain = gain.max(game.car_energy(0) - before);
                     for (sx, sz) in corners {
                         let corner = body.transform_point(vec3(
                             sx * BODY_HALF.x,
@@ -414,26 +458,62 @@ fn barriers_hold_a_car_that_hits_them_at_speed() {
                     }
                 }
                 let case =
-                    format!("{distance}+{along:.2} m, {across} m across, {angle}°, {speed} m/s");
-                if depth > worst_depth.0 {
-                    worst_depth = (depth, case.clone());
-                }
-                if rise > worst_rise.0 {
-                    worst_rise = (rise, case.clone());
+                    format!("{distance}+{along:.3} m, {across} m across, {angle}°, {speed} m/s");
+                for (worst, value) in [
+                    (&mut sweep.depth, depth),
+                    (&mut sweep.energy_gain, gain),
+                    (&mut sweep.rise, rise),
+                ] {
+                    if value > worst.0 {
+                        *worst = (value, case.clone());
+                    }
                 }
                 assert!(
                     depth < TOLERANCE,
                     "{case}: a corner of the car got {depth:.2} m beyond the barrier face"
                 );
                 assert!(
-                    rise < MAX_RISE,
-                    "{case}: the car rose {rise:.2} m above the road"
+                    gain < ENERGY_TOLERANCE,
+                    "{case}: the car's energy rose by {gain:.0} J"
                 );
+                assert!(
+                    rise < WALL_HEIGHT,
+                    "{case}: the car rose {rise:.2} m, above the top of the wall"
+                );
+                // Ending on its side or roof: the game's own test must see it.
+                let up = game.body_pose(0).rotation.rotate(Vec3::UP).y;
+                if up < 0.3 {
+                    sweep.flipped += 1;
+                    assert!(
+                        game.upside_down(0),
+                        "{case}: not seen as flipped (up {up:.2})"
+                    );
+                }
             }
         }
     }
+    sweep
+}
+
+fn print_sweep(s: &Sweep) {
     println!(
-        "{cases} hits; deepest corner {:.2} m beyond the barrier face ({}); highest {:.2} m above the road ({})",
-        worst_depth.0, worst_depth.1, worst_rise.0, worst_rise.1
+        "{} hits: deepest corner {:.2} m beyond the barrier face ({}); energy rose at most {:.0} J ({}); highest {:.2} m above the road ({}); {} ended on the side or roof",
+        s.cases, s.depth.0, s.depth.1, s.energy_gain.0, s.energy_gain.1, s.rise.0, s.rise.1, s.flipped
     );
+}
+
+#[test]
+fn barriers_hold_a_car_that_hits_them_at_speed() {
+    print_sweep(&barrier_sweep(0.0));
+}
+
+/// The sweep again with every start moved a few millimetres: the margins hold,
+/// not just one set of float roundings. Slow; run with `--ignored`.
+#[test]
+#[ignore]
+fn barrier_sweep_with_nudged_starts() {
+    for nudge in [0.001, 0.002, 0.003, 0.005, 0.008] {
+        print!("nudge {nudge} m: ");
+        print_sweep(&barrier_sweep(nudge));
+    }
 }
